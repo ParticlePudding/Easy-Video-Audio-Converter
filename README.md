@@ -159,6 +159,7 @@ npm i @ffmpeg/ffmpeg @ffmpeg/util @ffmpeg/core
 cp node_modules/@ffmpeg/ffmpeg/dist/esm/*.js vendor/ffmpeg/
 cp node_modules/@ffmpeg/util/dist/esm/*.js   vendor/util/
 cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.* vendor/core/
+# app.js の WASM_SIZE_HINT を新しい ffmpeg-core.wasm のサイズ（バイト）に合わせる
 node tools/build-worker.mjs   # Worker を 1 ファイルにまとめ直す
 ```
 
