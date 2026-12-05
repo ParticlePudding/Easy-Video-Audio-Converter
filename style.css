@@ -193,3 +193,22 @@ audio.preview { background: none; width: 100%; }
 .job-actions button.dl { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 600; }
 .job-actions button.dl:disabled { opacity: .5; cursor: not-allowed; }
 p.field.hint { margin: 0; }
+
+.job-head .info-btn {
+  margin-left: auto; flex: none; font-size: .74rem; padding: 2px 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+}
+.job-head .info-btn:hover, .job-head .info-btn[aria-expanded="true"] { color: var(--ink); border-color: var(--ink); }
+.job-head .job-meta { margin-left: 8px; }
+.job-info { display: grid; gap: 8px; padding: 8px 0 4px; border-top: 1px dashed var(--line); }
+.info-result { font-size: .82rem; color: var(--muted); }
+.info-list { display: grid; grid-template-columns: auto 1fr; gap: 3px 14px; margin: 0; font-size: .82rem; }
+.info-list dt { color: var(--muted); white-space: nowrap; }
+.info-list dd { margin: 0; color: var(--ink); word-break: break-word; }
+.info-note { margin: 0; font-size: .8rem; color: var(--muted); }
+.info-raw summary { cursor: pointer; font-size: .78rem; color: var(--muted); margin-top: 6px; }
+.info-raw pre {
+  font-family: var(--mono); font-size: .7rem; max-height: 220px; overflow: auto; margin: 6px 0 0;
+  background: var(--bg); border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-all;
+}
+.job-head .job-name { flex: 1; }

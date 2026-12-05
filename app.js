@@ -693,12 +693,16 @@ function renderJob(job) {
   li.className = 'job';
   li.dataset.state = 'pending';
   li.innerHTML = `
-    <div class="job-head"><span class="job-name"></span><span class="job-meta"></span></div>
+    <div class="job-head"><span class="job-name"></span><span class="job-meta"></span><button type="button" class="info-btn" aria-expanded="false" data-i18n="job.info"></button></div>
+    <div class="job-info" hidden></div>
     <div class="job-bar"><div></div></div>
     <div class="job-foot"><span class="job-status"></span><span class="job-actions"></span></div>`;
   li.querySelector('.job-name').textContent = job.file.name;
   li.querySelector('.job-name').title = job.file.name;
   li.querySelector('.job-meta').textContent = fmtSize(job.file.size);
+  const infoBtn = li.querySelector('.info-btn');
+  infoBtn.textContent = t('job.info');
+  infoBtn.addEventListener('click', () => toggleInfo(job, infoBtn));
   li.querySelector('.job-actions').appendChild(i18nButton('job.remove', () => removeJob(job)));
   el.queue.appendChild(li);
   job.li = li;
@@ -733,6 +737,7 @@ function renderJobStatus(job) {
 function removeJob(job) {
   if (job.state === 'running') return;
   if (job.url) URL.revokeObjectURL(job.url);
+  if (job.previewUrl) URL.revokeObjectURL(job.previewUrl);
   for (const f of job.outputs || []) URL.revokeObjectURL(f.url);
   job.li.remove();
   jobs.splice(jobs.indexOf(job), 1);
@@ -884,6 +889,162 @@ function buildCommand(p, o, inPath, outPath, info) {
     ...LOCAL_ONLY,
     outPath,
   ];
+}
+
+// ffmpeg は 1 つずつしか動かせないので、変換と解析を順番に実行する
+let engineQueue = Promise.resolve();
+function withEngine(fn) {
+  const run = engineQueue.then(fn, fn);
+  engineQueue = run.catch(() => {});
+  return run;
+}
+
+// ---------------------------------------------------------------------------
+// 変換前のファイル情報（プレビュー＋ ffmpeg による解析）
+// ---------------------------------------------------------------------------
+const VIDEO_EXTS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'avi', 'ts', 'mts', 'm2ts', '3gp', 'flv', 'wmv'];
+const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'aiff', 'mka'];
+
+function fmtDuration(sec) {
+  const s = Math.round(sec * 10) / 10;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = (s % 60).toFixed(1).padStart(4, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
+}
+
+// ffmpeg -i のログから主な情報を取り出す
+function parseProbe(text) {
+  const info = { streams: [] };
+  const input = text.match(/^Input #0, ([^ ]+), from/m);
+  if (input) info.container = input[1].replace(/,/g, ', ');
+  const d = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (d) info.duration = Number(d[1]) * 3600 + Number(d[2]) * 60 + Number(d[3]);
+  const br = text.match(/Duration:.*bitrate:\s*(\d+)\s*kb\/s/);
+  if (br) info.bitrate = `${br[1]} kb/s`;
+  const rot = text.match(/rotation of (-?[\d.]+) degrees/);
+  if (rot) info.rotation = `${Number(rot[1])}°`;
+  for (const line of text.split('\n')) {
+    const m = line.match(/Stream #\d+:\d+.*?: (Video|Audio|Subtitle|Data|Attachment): (.*)$/);
+    if (!m) continue;
+    const [, kind, rest] = m;
+    const parts = rest.split(/,(?![^(]*\))/).map((x) => x.trim());   // 括弧内のカンマでは分けない
+    const codec = parts[0].replace(/\s*\([^()]*\/[^()]*\)/g, '').trim();   // "(avc1 / 0x31637661)" だけ除き、"(High)" などは残す
+    const s = { kind, codec, details: [] };
+    if (kind === 'Video') {
+      const res = rest.match(/\b(\d{2,5})x(\d{2,5})\b/);
+      if (res) s.details.push(`${res[1]}×${res[2]}`);
+      const fps = rest.match(/([\d.]+) fps/);
+      if (fps) s.details.push(`${fps[1]} fps`);
+      const pix = parts[1]?.match(/^([a-z0-9_]+)/i);
+      if (pix) s.details.push(pix[1]);
+      if (/attached pic/.test(rest)) s.details.push('cover');
+    } else if (kind === 'Audio') {
+      const hz = rest.match(/(\d+) Hz/);
+      if (hz) s.details.push(`${hz[1]} Hz`);
+      const ch = parts.find((x, i) => i > 0 && /^(mono|stereo|[\d.]+(\(\w+\))?|quad|\d+ channels)/.test(x) && !/Hz|kb\/s/.test(x));
+      if (ch) s.details.push(ch);
+    }
+    const kb = rest.match(/(\d+) kb\/s/);
+    if (kb) s.details.push(`${kb[1]} kb/s`);
+    info.streams.push(s);
+  }
+  // 静止画（長さなし）では fps は意味がないので出さない
+  if (info.duration == null) for (const s of info.streams) s.details = s.details.filter((x) => !/fps$/.test(x));
+  return info;
+}
+
+async function probeText(ff, job) {
+  const dir = `/p${job.id}`;
+  await ff.createDir(dir);
+  await ff.mount('WORKERFS', { files: [job.file] }, dir);
+  logCapture = [];
+  try {
+    await ff.exec(['-hide_banner', ...LOCAL_ONLY, '-i', `${dir}/${job.file.name}`]);
+    return logCapture.join('\n');
+  } finally {
+    logCapture = null;
+    await ff.unmount(dir).catch(() => {});
+    await ff.deleteDir(dir).catch(() => {});
+  }
+}
+
+async function toggleInfo(job, btn) {
+  const box = job.li.querySelector('.job-info');
+  const open = box.hidden;
+  box.hidden = !open;
+  btn.setAttribute('aria-expanded', String(open));
+  if (!open || box.dataset.loaded) return;
+  box.dataset.loaded = '1';
+  renderPreview(job, box);
+  const result = document.createElement('div');
+  result.className = 'info-result';
+  result.dataset.i18n = 'info.loading';
+  result.textContent = t('info.loading');
+  box.appendChild(result);
+  try {
+    const text = await withEngine(async () => probeText(await loadEngine(), job));
+    delete result.dataset.i18n;
+    renderProbe(result, parseProbe(text), text);
+  } catch (e) {
+    delete result.dataset.i18n;
+    result.textContent = t('info.failed', { msg: e?.message || e });
+    box.dataset.loaded = '';   // 次に開いたときに再試行
+  }
+}
+
+function renderPreview(job, box) {
+  const ext = extOf(job.file.name);
+  const type = job.file.type || '';
+  let media = null;
+  if (type.startsWith('video/') || VIDEO_EXTS.includes(ext)) { media = document.createElement('video'); media.controls = true; media.muted = true; media.preload = 'metadata'; }
+  else if (type.startsWith('audio/') || AUDIO_EXTS.includes(ext)) { media = document.createElement('audio'); media.controls = true; media.preload = 'metadata'; }
+  else if (type.startsWith('image/')) { media = document.createElement('img'); media.alt = job.file.name; }
+  if (!media) return;
+  job.previewUrl ||= URL.createObjectURL(job.file);
+  media.className = 'preview';
+  media.src = job.previewUrl;
+  // ブラウザが再生できない形式（MKV や一部の HEVC など）は、その旨を表示
+  media.addEventListener('error', () => {
+    const note = document.createElement('p');
+    note.className = 'info-note';
+    note.dataset.i18n = 'info.noPreview';
+    note.textContent = t('info.noPreview');
+    media.replaceWith(note);
+  });
+  box.appendChild(media);
+}
+
+function renderProbe(container, info, raw) {
+  container.innerHTML = '';
+  const dl = document.createElement('dl');
+  dl.className = 'info-list';
+  const row = (key, value) => {
+    if (value == null || value === '') return;
+    const dt = document.createElement('dt');
+    dt.dataset.i18n = key;
+    dt.textContent = t(key);
+    const dd = document.createElement('dd');
+    dd.textContent = value;
+    dl.append(dt, dd);
+  };
+  row('info.container', info.container);
+  row('info.duration', info.duration != null ? fmtDuration(info.duration) : '');
+  row('info.bitrate', info.bitrate);
+  row('info.rotation', info.rotation);
+  const KIND = { Video: 'info.video', Audio: 'info.audio', Subtitle: 'info.subtitle' };
+  for (const s of info.streams) row(KIND[s.kind] || 'info.other', [s.codec, ...s.details].join(' · '));
+  if (!dl.children.length) row('info.container', '—');
+  container.appendChild(dl);
+
+  // 上級者向け：ffmpeg の出力そのまま
+  const det = document.createElement('details');
+  det.className = 'info-raw';
+  const sum = document.createElement('summary');
+  sum.dataset.i18n = 'info.raw';
+  sum.textContent = t('info.raw');
+  const pre = document.createElement('pre');
+  pre.textContent = raw.split('\n').filter((l) => !/At least one output file|must be specified/.test(l)).join('\n').trim();
+  det.append(sum, pre);
+  container.appendChild(det);
 }
 
 // 入力の長さ（秒）と映像の有無を ffmpeg のログから読む
@@ -1072,7 +1233,7 @@ el.run.addEventListener('click', async () => {
   for (const job of jobs.filter((j) => j.state === 'pending')) {
     if (cancelled) break;
     try {
-      await runJob(job, p, o);
+      await withEngine(() => runJob(job, p, o));
     } catch (e) {
       if (cancelled) {
         job.wasCancelled = true;
