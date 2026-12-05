@@ -1,0 +1,1135 @@
+import { FFmpeg } from './vendor/ffmpeg/index.js';
+import { toBlobURL } from './vendor/util/index.js';
+import { t, setLang, getLang, detectLang, applyStatic, LocalizedError } from './i18n.js';
+import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
+
+// '@キー' は表示時に翻訳する
+const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
+
+const APP_KEY = 'kantan-henkan';
+const own = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+const EXPORT_FORMAT = 'kantan-henkan-presets';
+
+// ---------------------------------------------------------------------------
+// プリセット定義
+//   opts:     表示するオプション欄（trim / scale / crf / fps / abr / mute / target / custom）
+//   defaults: 選択時にオプション欄へ入れる値
+//   args(o, info): 入力指定の後ろに付ける ffmpeg 引数（info.duration は needsDuration のとき）
+// ---------------------------------------------------------------------------
+const vf = (filters) => (filters.length ? ['-vf', filters.join(',')] : []);
+const widthFilter = (o) => (o.width ? [`scale=${o.width}:-2`] : []);
+// 縦横どちらの動画でも長辺を N px 以下に収める（拡大はしない）
+const fitBox = (n) => `scale='min(${n},iw)':'min(${n},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
+const audio = (o, codec = 'aac') => (o.mute ? ['-an'] : ['-c:a', codec, '-b:a', o.abr]);
+const x264 = (crf) => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p'];
+
+// --- よく使う（一般向け） ---------------------------------------------------
+const QUICK = [
+  {
+    id: 'q-mp4', icon: '🎬', label: '@q-mp4.label', desc: '@q-mp4.desc',
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
+    args: () => [...x264(23), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'],
+  },
+  {
+    id: 'q-light', icon: '🪶', label: '@q-light.label', desc: '@q-light.desc',
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
+    args: () => ['-vf', fitBox(1280), ...x264(28), '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart'],
+  },
+  {
+    id: 'q-size', icon: '📦', label: '@q-size.label', desc: '@q-size.desc',
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'target'], needsDuration: true,
+    args: (o, info) => {
+      const sec = info.duration;
+      const totalK = (o.target * 8 * 1024 * 1024 * 0.92) / sec / 1000;   // 8% はコンテナ等の余裕
+      const aK = totalK < 300 ? 48 : 96;
+      const vK = Math.min(8000, Math.floor(totalK - aK));
+      if (vK < 40) throw new LocalizedError('err.tooLong', { target: o.target, sec: Math.ceil(sec) });
+      const box = vK < 300 ? 640 : vK < 700 ? 854 : vK < 1800 ? 1280 : 1920;
+      return [
+        '-vf', fitBox(box),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${vK}k`, '-maxrate', `${vK}k`, '-bufsize', `${vK * 2}k`,
+        '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', `${aK}k`, '-movflags', '+faststart',
+      ];
+    },
+  },
+  {
+    id: 'q-sns', icon: '📱', label: '@q-sns.label', desc: '@q-sns.desc',
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
+    args: () => ['-vf', `${fitBox(1920)},fps=30`, ...x264(23), '-profile:v', 'high', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart'],
+  },
+  {
+    id: 'q-mp3', icon: '🎵', label: '@q-mp3.label', desc: '@q-mp3.desc',
+    ext: 'mp3', mime: 'audio/mpeg', opts: ['trim'],
+    args: () => ['-vn', '-c:a', 'libmp3lame', '-b:a', '192k'],
+  },
+  {
+    id: 'q-gif', icon: '🎞️', label: '@q-gif.label', desc: '@q-gif.desc',
+    ext: 'gif', mime: 'image/gif', opts: ['trim', 'scale', 'fps'], defaults: { width: '480', fps: '12' },
+    args: (o) => gifArgs(o),
+  },
+  {
+    id: 'q-still', icon: '🖼️', label: '@q-still.label', desc: '@q-still.desc',
+    ext: 'png', mime: 'image/png', opts: ['trim'],
+    args: () => ['-frames:v', '1'],
+  },
+  {
+    id: 'q-webp', icon: '🗜️', label: '@q-webp.label', desc: '@q-webp.desc',
+    ext: 'webp', mime: 'image/webp', opts: ['scale'],
+    args: (o) => [...vf(widthFilter(o)), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '80'],
+  },
+];
+
+// --- 分割 ---------------------------------------------------------------------
+const MAX_PARTS = 500;
+// 再エンコードなしで分割するとき、入力と同じ拡張子で出力できるもの
+const COPY_EXTS = ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'ts', 'mts', 'm2ts', 'avi', 'flv', '3gp',
+  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'mka'];
+const MIME_BY_EXT = {
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac',
+  ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', mka: 'audio/x-matroska',
+};
+const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
+
+const SPLIT = {
+  id: 'q-split', icon: '✂️', label: '@q-split.label', desc: '@q-split.desc',
+  ext: null, mime: '', opts: ['trim', 'split'], needsDuration: true, multi: true,
+  // 出力の拡張子：ぴったり分割（動画）は MP4、それ以外は入力と同じ形式のまま
+  outExt: (o, info, fileName) => {
+    if (o.splitExact && info.hasVideo) return 'mp4';
+    const e = extOf(fileName);
+    return COPY_EXTS.includes(e) ? e : (info.hasVideo ? 'mkv' : 'mka');
+  },
+  args: (o, info) => {
+    const total = info.duration;
+    let times;
+    if (o.splitBy === 'count') {
+      const n = o.splitCount;
+      times = Array.from({ length: n - 1 }, (_, k) => Number(((total * (k + 1)) / n).toFixed(3)));
+    } else {
+      const len = o.splitTime;
+      if (!(len >= 1)) throw new LocalizedError('err.splitTime');
+      // 終端の直前（0.5 秒未満）に区切りが来るときは区切らない（ほぼ空のファイルを作らない）
+      const n = Math.max(1, Math.ceil((total - 0.5) / len));
+      if (n > MAX_PARTS) throw new LocalizedError('err.tooManyParts', { max: MAX_PARTS });
+      times = Array.from({ length: Math.max(0, n - 1) }, (_, k) => Number((len * (k + 1)).toFixed(3)));
+    }
+    // 区切り位置を明示（-segment_time より誤差が溜まらない）
+    const at = times.length ? ['-segment_times', times.join(',')] : ['-segment_time', String(Math.ceil(total) + 1)];
+    const seg = ['-f', 'segment', '-reset_timestamps', '1', ...at];
+    if (o.splitExact && info.hasVideo) {
+      // 区切り位置にキーフレームを置いて再エンコード → 指定どおりの位置で切れる
+      return [
+        '-map', '0:v:0', '-map', '0:a?', ...x264(20),
+        ...(times.length ? ['-force_key_frames', times.join(',')] : []),
+        '-c:a', 'aac', '-b:a', '192k', ...seg, '-segment_format_options', 'movflags=+faststart',
+      ];
+    }
+    // 再エンコードなし：高速だが、映像はキーフレーム単位で区切られる
+    return ['-map', '0:v?', '-map', '0:a?', '-c', 'copy', ...seg];
+  },
+};
+
+function gifArgs(o) {
+  return [
+    '-filter_complex',
+    `[0:v]fps=${o.fps},scale=${o.width || 480}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`,
+    '-loop', '0',
+  ];
+}
+
+async function reencodeImage(blob, type, quality) {
+  const bmp = await createImageBitmap(blob);
+  const canvas = document.createElement('canvas');
+  canvas.width = bmp.width;
+  canvas.height = bmp.height;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#fff';            // JPEG は透過不可なので白背景
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close?.();
+  return new Promise((resolve, reject) => canvas.toBlob(
+    (b) => (b ? resolve(b) : reject(new LocalizedError('err.imageEncode'))), type, quality));
+}
+
+// --- 形式を指定（詳細） -----------------------------------------------------
+const FORMATS = [
+  {
+    id: 'mp4', group: '@group.video', label: 'MP4', sub: 'H.264 / AAC', ext: 'mp4', mime: 'video/mp4',
+    opts: ['trim', 'scale', 'crf', 'abr', 'mute'],
+    args: (o) => [...vf(widthFilter(o)), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
+  },
+  {
+    id: 'webm', group: '@group.video', label: 'WebM', sub: 'VP8 / Opus', ext: 'webm', mime: 'video/webm',
+    opts: ['trim', 'scale', 'crf', 'abr', 'mute'],
+    args: (o) => [
+      ...vf(widthFilter(o)),
+      '-c:v', 'libvpx', '-crf', String(Math.min(63, o.crf - 8)), '-b:v', '4M', '-deadline', 'realtime', '-cpu-used', '8',
+      ...audio(o, 'libopus'),
+    ],
+  },
+  {
+    id: 'gif', group: '@group.video', label: 'GIF', sub: '@gif.sub', ext: 'gif', mime: 'image/gif',
+    opts: ['trim', 'scale', 'fps'], args: (o) => gifArgs(o),
+  },
+  {
+    id: 'remux', group: '@group.video', label: '@remux.label', sub: '@remux.sub', ext: 'mp4', mime: 'video/mp4',
+    opts: ['trim'], args: () => ['-c', 'copy', '-movflags', '+faststart'],
+  },
+  { id: 'mp3', group: '@group.audio', label: 'MP3', sub: 'LAME', ext: 'mp3', mime: 'audio/mpeg', opts: ['trim', 'abr'], args: (o) => ['-vn', '-c:a', 'libmp3lame', '-b:a', o.abr] },
+  { id: 'm4a', group: '@group.audio', label: 'M4A', sub: 'AAC', ext: 'm4a', mime: 'audio/mp4', opts: ['trim', 'abr'], args: (o) => ['-vn', '-c:a', 'aac', '-b:a', o.abr] },
+  { id: 'opus', group: '@group.audio', label: 'Opus', sub: 'Ogg', ext: 'ogg', mime: 'audio/ogg', opts: ['trim', 'abr'], args: (o) => ['-vn', '-c:a', 'libopus', '-b:a', o.abr] },
+  { id: 'wav', group: '@group.audio', label: 'WAV', sub: '16bit PCM', ext: 'wav', mime: 'audio/wav', opts: ['trim'], args: () => ['-vn', '-c:a', 'pcm_s16le'] },
+  { id: 'flac', group: '@group.audio', label: 'FLAC', sub: '@flac.sub', ext: 'flac', mime: 'audio/flac', opts: ['trim'], args: () => ['-vn', '-c:a', 'flac'] },
+  {
+    id: 'png', group: '@group.image', label: 'PNG', sub: '@png.sub', ext: 'png', mime: 'image/png',
+    opts: ['trim', 'scale'], args: (o) => [...vf(widthFilter(o)), '-frames:v', '1'],
+  },
+  {
+    // ffmpeg.wasm の mjpeg エンコーダは不安定なため、PNG で書き出してブラウザ側で JPEG 化する
+    id: 'jpg', group: '@group.image', label: 'JPEG', sub: '@jpg.sub', ext: 'jpg', ffExt: 'png', mime: 'image/jpeg',
+    opts: ['trim', 'scale'], args: (o) => [...vf(widthFilter(o)), '-frames:v', '1'],
+    post: (blob) => reencodeImage(blob, 'image/jpeg', 0.92),
+  },
+  {
+    id: 'webp', group: '@group.image', label: 'WebP', sub: '@webp.sub', ext: 'webp', mime: 'image/webp',
+    opts: ['trim', 'scale'], args: (o) => [...vf(widthFilter(o)), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '85'],
+  },
+  { id: 'custom', group: '@group.custom', label: '@custom.label', sub: '@custom.sub', ext: null, mime: '', opts: ['custom'], args: null },
+];
+
+QUICK.splice(1, 0, SPLIT);   // 「MP4に変換」の次に表示
+const ALL = [...QUICK, ...FORMATS];
+const PRESET_INDEX = Object.fromEntries(ALL.map((p) => [p.id, p]));
+const byId = (id) => (typeof id === 'string' && own(PRESET_INDEX, id) ? PRESET_INDEX[id] : undefined);
+
+// ---------------------------------------------------------------------------
+// DOM
+// ---------------------------------------------------------------------------
+const $ = (id) => document.getElementById(id);
+const el = {
+  engine: $('engine'), engineText: $('engineText'), engineBar: $('engineBar'),
+  drop: $('drop'), fileInput: $('fileInput'),
+  tabs: document.querySelectorAll('.tab'), quick: $('quickList'), formats: $('formatList'),
+  my: $('myList'), myEmpty: $('myEmpty'), selected: $('selectedName'),
+  save: $('saveMyBtn'), exportBtn: $('exportBtn'), importBtn: $('importBtn'), importInput: $('importInput'),
+  crfOut: $('crfOut'),
+  run: $('runBtn'), cancel: $('cancelBtn'), clear: $('clearBtn'), queue: $('queue'), log: $('log'),
+};
+// オプション欄（キー → input 要素）
+const FIELDS = {
+  start: $('optStart'), end: $('optEnd'), width: $('optWidth'), crf: $('optCrf'), fps: $('optFps'),
+  abr: $('optAbr'), mute: $('optMute'), target: $('optTarget'), custom: $('optCustom'), customExt: $('optCustomExt'),
+  splitBy: $('optSplitBy'), splitTime: $('optSplitTime'), splitCount: $('optSplitCount'), splitExact: $('optSplitExact'),
+};
+const FIELD_DEFAULTS = {};
+for (const [k, input] of Object.entries(FIELDS)) {
+  FIELD_DEFAULTS[k] = input.type === 'checkbox' ? input.checked : input.value;
+}
+
+// ---------------------------------------------------------------------------
+// 保存（localStorage）
+// ---------------------------------------------------------------------------
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem(`${APP_KEY}.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
+  },
+  // 保存に成功したら true（容量超過などで失敗したら false）
+  set(key, value) {
+    try { localStorage.setItem(`${APP_KEY}.${key}`, JSON.stringify(value)); return true; } catch { return false; }
+  },
+};
+
+function getFieldValues() {
+  const v = {};
+  for (const [k, input] of Object.entries(FIELDS)) v[k] = input.type === 'checkbox' ? input.checked : input.value;
+  return v;
+}
+function setFieldValues(values) {
+  if (!values || typeof values !== 'object') return;
+  for (const [k, input] of Object.entries(FIELDS)) {
+    if (!(k in values)) continue;
+    if (input.type === 'checkbox') input.checked = !!values[k];
+    else input.value = String(values[k]);
+  }
+  el.crfOut.textContent = FIELDS.crf.value;
+}
+
+let myPresets = [];   // 起動時に読み込む（検証用の定数が定義された後）
+let selection = { preset: 'q-mp4', my: null };   // my: マイプリセットの id
+let tab = 'quick';
+
+function saveState() {
+  store.set('state', { selection, tab, fields: getFieldValues() });
+}
+
+// ---------------------------------------------------------------------------
+// プリセット UI
+// ---------------------------------------------------------------------------
+function renderQuick() {
+  el.quick.innerHTML = '';
+  for (const p of QUICK) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'card';
+    b.setAttribute('role', 'radio');
+    b.dataset.id = p.id;
+    b.innerHTML = '<span class="card-icon" aria-hidden="true"></span><span class="card-body"><b></b><small></small></span>';
+    b.querySelector('.card-icon').textContent = p.icon;
+    b.querySelector('b').textContent = tr(p.label);
+    b.querySelector('small').textContent = tr(p.desc);
+    b.addEventListener('click', () => select(p.id, null, true));
+    el.quick.appendChild(b);
+  }
+}
+
+function renderFormats() {
+  el.formats.innerHTML = '';
+  for (const g of [...new Set(FORMATS.map((p) => p.group))]) {
+    const box = document.createElement('div');
+    box.className = 'preset-group';
+    box.innerHTML = '<h3></h3><div class="chips"></div>';
+    box.querySelector('h3').textContent = tr(g);
+    for (const p of FORMATS.filter((x) => x.group === g)) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip';
+      b.setAttribute('role', 'radio');
+      b.dataset.id = p.id;
+      b.innerHTML = '<span></span><small></small>';
+      b.querySelector('span').textContent = tr(p.label);
+      b.querySelector('small').textContent = tr(p.sub);
+      b.addEventListener('click', () => select(p.id, null, false));
+      box.querySelector('.chips').appendChild(b);
+    }
+    el.formats.appendChild(box);
+  }
+}
+
+function renderMy() {
+  el.my.innerHTML = '';
+  el.myEmpty.hidden = myPresets.length > 0;
+  for (const m of myPresets) {
+    const li = document.createElement('li');
+    li.className = 'my-item';
+    li.dataset.id = m.id;
+    li.innerHTML = '<button type="button" class="my-apply" role="radio"><b></b><small></small></button><button type="button" class="my-del">×</button>';
+    li.querySelector('.my-del').title = t('my.delete');
+    li.querySelector('b').textContent = m.name;
+    const base = byId(m.preset);
+    li.querySelector('small').textContent = base ? (base.group ? `${tr(base.group)} / ${tr(base.label)}` : tr(base.label)) : m.preset;
+    li.querySelector('.my-apply').addEventListener('click', () => {
+      setFieldValues({ ...FIELD_DEFAULTS, ...m.options });
+      select(m.preset, m.id, false);
+    });
+    li.querySelector('.my-del').addEventListener('click', () => {
+      if (!confirm(t('my.confirmDelete', { name: m.name }))) return;
+      const previous = structuredClone(myPresets);
+      myPresets = myPresets.filter((x) => x.id !== m.id);
+      if (!persistMyPresets(previous)) return;
+      if (selection.my === m.id) selection.my = null;
+      renderMy();
+      updateSelectionUI();
+    });
+    el.my.appendChild(li);
+  }
+  updateSelectionUI();
+}
+
+function showTab(name) {
+  tab = name;
+  for (const tb of el.tabs) tb.setAttribute('aria-selected', String(tb.dataset.tab === name));
+  for (const pnl of document.querySelectorAll('.tab-panel')) pnl.hidden = pnl.dataset.tab !== name;
+  saveState();
+}
+for (const tb of el.tabs) tb.addEventListener('click', () => showTab(tb.dataset.tab));
+
+function select(presetId, myId, applyDefaults) {
+  const p = byId(presetId) || QUICK[0];
+  selection = { preset: p.id, my: myId };
+  if (applyDefaults && p.defaults) setFieldValues(p.defaults);
+  updateSelectionUI();
+  saveState();
+}
+
+function updateSelectionUI() {
+  const p = byId(selection.preset) || QUICK[0];
+  for (const b of document.querySelectorAll('.card, .chip')) {
+    b.setAttribute('aria-checked', String(!selection.my && b.dataset.id === p.id));
+  }
+  for (const li of el.my.querySelectorAll('.my-item')) {
+    li.querySelector('.my-apply').setAttribute('aria-checked', String(li.dataset.id === selection.my));
+  }
+  for (const f of document.querySelectorAll('.field[data-for]')) {
+    f.hidden = !p.opts.includes(f.dataset.for) || (f.dataset.split && f.dataset.split !== FIELDS.splitBy.value);
+  }
+  FIELDS.width.placeholder = p.id === 'gif' || p.id === 'q-gif' ? '480' : t('opt.width.ph');
+  const my = myPresets.find((m) => m.id === selection.my);
+  el.selected.textContent = my ? t('selected.my', { name: my.name }) : (p.icon ? tr(p.label) : `${tr(p.label)} (${tr(p.sub)})`);
+}
+
+FIELDS.splitBy.addEventListener('change', () => updateSelectionUI());
+for (const input of Object.values(FIELDS)) {
+  input.addEventListener('input', () => { el.crfOut.textContent = FIELDS.crf.value; saveState(); });
+  input.addEventListener('change', saveState);
+}
+
+// ---------------------------------------------------------------------------
+// マイプリセット：保存・エクスポート・インポート
+// ---------------------------------------------------------------------------
+function newId() {
+  return (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+}
+
+const MAX_PRESETS = 200;
+const MAX_IMPORT_BYTES = 1024 * 1024;
+const ABR_VALUES = ['96k', '128k', '192k', '256k', '320k'];
+// カスタム引数で出力できる拡張子（実行ファイルや HTML などを作らせない）
+const CUSTOM_EXTS = [
+  'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'ts', 'mts', 'm2ts', 'flv', 'ogv', '3gp', 'gif', 'apng',
+  'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac', 'aiff', 'ac3', 'mka',
+  'png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'srt', 'vtt', 'ass',
+];
+// 制御文字・双方向制御文字（表示の偽装に使われる）
+const CONTROL_CHARS_G = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
+const TIME_RE = /^\d+(\.\d+)?(:\d+(\.\d+)?){0,2}$/;
+const intIn = (v, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi; };
+
+const CONTROL_CHARS = new RegExp(CONTROL_CHARS_G.source);
+const cleanName = (s) => String(s ?? '').replace(CONTROL_CHARS_G, '').trim().slice(0, 60);
+
+// オプション値を 1 つ検証。正しければ正規化した値、不正なら undefined
+function cleanOption(k, v) {
+  switch (k) {
+    case 'mute': case 'splitExact': return typeof v === 'boolean' ? v : undefined;
+    case 'splitBy': return v === 'time' || v === 'count' ? v : undefined;
+    case 'splitTime': { const s = String(v).trim(); return TIME_RE.test(s) ? s : undefined; }
+    case 'splitCount': return intIn(v, 2, 100) ? String(v) : undefined;
+    case 'start': case 'end': { const s = String(v).trim(); return s === '' || TIME_RE.test(s) ? s : undefined; }
+    case 'width': return v === '' || intIn(v, 16, 8192) ? String(v) : undefined;
+    case 'crf': return intIn(v, 18, 36) ? String(v) : undefined;
+    case 'fps': return intIn(v, 1, 60) ? String(v) : undefined;
+    case 'target': return intIn(v, 1, 4096) ? String(v) : undefined;
+    case 'abr': return ABR_VALUES.includes(v) ? v : undefined;
+    case 'customExt': { const s = String(v).toLowerCase().replace(/^\./, ''); return CUSTOM_EXTS.includes(s) ? s : undefined; }
+    case 'custom': { const s = String(v).replace(/[ \t\r\n]+/g, ' ').trim(); return s.length <= 1000 && !checkCustomArgs(s) ? s : undefined; }
+    default: return undefined;
+  }
+}
+
+// 読み込んだデータを検証して正規化（知らないキーや不正な値は捨てる）
+function sanitizePresets(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const raw of list.slice(0, MAX_PRESETS)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const name = cleanName(raw.name);
+    const preset = typeof raw.preset === 'string' && own(PRESET_INDEX, raw.preset) ? raw.preset : null;
+    if (!name || !preset) continue;
+    const options = {};
+    const src = raw.options && typeof raw.options === 'object' ? raw.options : {};
+    for (const k of Object.keys(FIELDS)) {
+      if (!own(src, k)) continue;
+      const v = cleanOption(k, src[k]);
+      if (v !== undefined) options[k] = v;
+    }
+    // 引数か拡張子が不正なカスタムは丸ごと捨てる
+    if (preset === 'custom' && !(own(options, 'custom') && own(options, 'customExt'))) continue;
+    out.push({ id: typeof raw.id === 'string' ? raw.id.slice(0, 64) : newId(), name, preset, options });
+  }
+  return out;
+}
+
+// マイプリセットを保存。失敗したら元に戻して false
+function persistMyPresets(previous) {
+  if (store.set('mypresets', myPresets)) return true;
+  myPresets = previous;
+  renderMy();
+  alert(t('my.saveFailed'));
+  return false;
+}
+
+el.save.addEventListener('click', () => {
+  const p = byId(selection.preset);
+  const current = myPresets.find((m) => m.id === selection.my);
+  const name = prompt(t('my.namePrompt'), current?.name || t('preset.customName', { label: tr(p.label) }));
+  const trimmed = cleanName(name);
+  if (!trimmed) return;
+  const values = getFieldValues();
+  const options = {};
+  const bad = [];
+  for (const k of Object.keys(FIELDS)) {
+    const v = cleanOption(k, values[k]);
+    if (v !== undefined) options[k] = v;
+    else if (p.opts.includes(k) || (k === 'customExt' && p.id === 'custom')) bad.push(k);
+  }
+  if (bad.length) { alert(t('my.badValues', { keys: bad.join(', ') })); return; }
+  const previous = structuredClone(myPresets);
+  const existing = myPresets.find((m) => m.name === trimmed);
+  if (existing) {
+    if (!confirm(t('my.confirmOverwrite', { name: trimmed }))) return;
+    Object.assign(existing, { preset: p.id, options });
+    selection.my = existing.id;
+  } else {
+    if (myPresets.length >= MAX_PRESETS) { alert(t('my.tooMany', { max: MAX_PRESETS })); return; }
+    const m = { id: newId(), name: trimmed, preset: p.id, options };
+    myPresets.push(m);
+    selection.my = m.id;
+  }
+  if (!persistMyPresets(previous)) { selection.my = null; updateSelectionUI(); return; }
+  renderMy();
+  showTab('my');
+});
+
+el.exportBtn.addEventListener('click', () => {
+  if (!myPresets.length) { alert(t('my.nothingToExport')); return; }
+  const data = {
+    format: EXPORT_FORMAT,
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    presets: myPresets.map(({ name, preset, options }) => ({ name, preset, options })),
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  const d = new Date();
+  const stamp = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+  a.download = `kantan-henkan-presets-${stamp}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
+el.importBtn.addEventListener('click', () => el.importInput.click());
+el.importInput.addEventListener('change', async () => {
+  const file = el.importInput.files[0];
+  el.importInput.value = '';
+  if (!file) return;
+  try {
+    if (file.size > MAX_IMPORT_BYTES) throw new LocalizedError('import.tooLarge');
+    const data = JSON.parse(await file.text());
+    const list = Array.isArray(data) ? data : data?.presets;
+    if (!Array.isArray(data) && data?.format !== EXPORT_FORMAT) throw new LocalizedError('import.notOurs');
+    if (!Array.isArray(list)) throw new LocalizedError('import.noPresets');
+    if (list.length > MAX_PRESETS) throw new LocalizedError('import.tooMany', { max: MAX_PRESETS });
+    const incoming = sanitizePresets(list);
+    const skipped = list.length - incoming.length;
+    if (!incoming.length) throw new LocalizedError('import.nothingValid');
+
+    // ffmpeg 引数を直接指定するプリセットは、中身を見せて確認してから取り込む
+    const customs = incoming.filter((m) => m.preset === 'custom');
+    if (customs.length) {
+      const lines = customs.slice(0, 10).map((m) => `- ${m.name} (.${m.options.customExt || '?'})\n  ffmpeg ${m.options.custom}`);
+      if (customs.length > 10) lines.push(t('import.moreItems', { n: customs.length - 10 }));
+      const ok = confirm(t('import.customConfirm', { n: customs.length, lines: lines.join('\n') }));
+      if (!ok) return;
+    }
+
+    const previous = structuredClone(myPresets);
+    let added = 0, replaced = 0;
+    for (const m of incoming) {
+      const same = myPresets.find((x) => x.name === m.name);
+      if (same) { Object.assign(same, { preset: m.preset, options: m.options }); replaced++; }
+      else { myPresets.push({ ...m, id: newId() }); added++; }
+    }
+    if (myPresets.length > MAX_PRESETS) {
+      myPresets = previous;
+      throw new LocalizedError('import.overLimit', { max: MAX_PRESETS });
+    }
+    if (!persistMyPresets(previous)) return;
+    renderMy();
+    showTab('my');
+    alert(t(skipped ? 'import.doneSkipped' : 'import.done', { added, replaced, skipped }));
+  } catch (e) {
+    alert(t('import.failed', { msg: e.message }));
+  }
+});
+
+// ---------------------------------------------------------------------------
+// ffmpeg エンジン
+// ---------------------------------------------------------------------------
+let ffmpeg = null;
+let loading = null;
+let coreBlobURLs = null;   // wasm は一度だけダウンロードして使い回す
+let currentProgress = null;
+let logCapture = null;
+
+let engineStatus = { key: 'engine.loading', vars: {} };
+function setEngine(state, key, ratio, vars = {}) {
+  engineStatus = { key, vars };
+  el.engine.dataset.state = state;
+  el.engineText.textContent = t(key, vars);
+  if (ratio != null) el.engineBar.style.width = `${Math.round(ratio * 100)}%`;
+}
+
+async function getCoreURLs() {
+  if (coreBlobURLs) return coreBlobURLs;
+  const base = new URL('./vendor/core/', import.meta.url).href;
+  // Worker は blob: URL から起動する（blob Worker はページの CSP を引き継ぐので、Worker からの外部通信も制限される）
+  const classWorkerURL = await toBlobURL(new URL('./vendor/ffmpeg/worker.bundle.js', import.meta.url).href, 'text/javascript');
+  const coreURL = await toBlobURL(`${base}ffmpeg-core.js`, 'text/javascript');
+  const wasmURL = await toBlobURL(`${base}ffmpeg-core.wasm`, 'application/wasm', true, ({ received, total }) => {
+    if (total > 0) {
+      setEngine('loading', 'engine.loadingBytes', received / total, { got: (received / 1048576).toFixed(1), total: (total / 1048576).toFixed(1) });
+    }
+  });
+  coreBlobURLs = { classWorkerURL, coreURL, wasmURL };
+  return coreBlobURLs;
+}
+
+function loadEngine() {
+  if (ffmpeg?.loaded) return Promise.resolve(ffmpeg);
+  if (loading) return loading;
+  loading = (async () => {
+    setEngine('loading', 'engine.loading', 0);
+    const urls = await getCoreURLs();
+    const ff = new FFmpeg();
+    ff.on('log', ({ message }) => { logCapture?.push(message); appendLog(message); });
+    ff.on('progress', ({ progress }) => currentProgress?.(progress));
+    await ff.load(urls);
+    ffmpeg = ff;
+    setEngine('ready', 'engine.ready', 1);
+    return ff;
+  })().catch((e) => {
+    setEngine('error', 'engine.error', null, { msg: e?.message || e });
+    throw e;
+  }).finally(() => { loading = null; updateRunButton(); });
+  return loading;
+}
+
+// ---------------------------------------------------------------------------
+// ログ
+// ---------------------------------------------------------------------------
+const LOG_MAX = 200_000;
+let logBuf = '';
+let logPending = false;
+function appendLog(line) {
+  logBuf += line + '\n';
+  if (logBuf.length > LOG_MAX) logBuf = logBuf.slice(-LOG_MAX);
+  if (!logPending) {
+    logPending = true;
+    requestAnimationFrame(() => {
+      el.log.textContent = logBuf;
+      el.log.scrollTop = el.log.scrollHeight;
+      logPending = false;
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// ファイル投入
+// ---------------------------------------------------------------------------
+const jobs = [];          // { id, file, state, li, url }
+let jobSeq = 0;
+let running = false;
+let cancelled = false;
+
+function addFiles(fileList) {
+  for (const file of fileList) {
+    const job = { id: ++jobSeq, file, state: 'pending', li: null, url: null };
+    renderJob(job);
+    jobs.push(job);
+  }
+  refreshQueueEmpty();
+  updateRunButton();
+}
+
+el.fileInput.addEventListener('change', () => {
+  addFiles(el.fileInput.files);
+  el.fileInput.value = '';
+});
+el.drop.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.fileInput.click(); }
+});
+for (const t of ['dragenter', 'dragover']) {
+  el.drop.addEventListener(t, (e) => { e.preventDefault(); el.drop.classList.add('over'); });
+}
+for (const t of ['dragleave', 'drop']) {
+  el.drop.addEventListener(t, () => el.drop.classList.remove('over'));
+}
+el.drop.addEventListener('drop', (e) => {
+  e.preventDefault();
+  if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+});
+// ページ全体へのドロップでファイルが開かれてしまうのを防ぐ
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  if (!el.drop.contains(e.target) && e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files);
+});
+
+// ---------------------------------------------------------------------------
+// キュー表示
+// ---------------------------------------------------------------------------
+const fmtSize = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB`
+  : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function renderJob(job) {
+  const li = document.createElement('li');
+  li.className = 'job';
+  li.dataset.state = 'pending';
+  li.innerHTML = `
+    <div class="job-head"><span class="job-name"></span><span class="job-meta"></span></div>
+    <div class="job-bar"><div></div></div>
+    <div class="job-foot"><span class="job-status"></span><span class="job-actions"></span></div>`;
+  li.querySelector('.job-name').textContent = job.file.name;
+  li.querySelector('.job-name').title = job.file.name;
+  li.querySelector('.job-meta').textContent = fmtSize(job.file.size);
+  li.querySelector('.job-actions').appendChild(i18nButton('job.remove', () => removeJob(job)));
+  el.queue.appendChild(li);
+  job.li = li;
+  setJob(job, 'pending', 'job.pending', {}, 0);
+  return li;
+}
+
+// 翻訳キー付きのボタン（言語切り替え時に applyStatic で書き換わる）
+function i18nButton(key, onClick, tag = 'button') {
+  const b = document.createElement(tag);
+  b.dataset.i18n = key;
+  b.textContent = t(key);
+  if (onClick) b.addEventListener('click', onClick);
+  return b;
+}
+
+// status: 翻訳キー（vars で差し込み）。エラーは e を渡すと LocalizedError ならキーで、それ以外は原文で表示
+function setJob(job, state, key, vars, ratio, error) {
+  job.state = state;
+  job.status = error && !(error instanceof LocalizedError) ? { text: error.message || String(error) }
+    : error ? { key: error.key, vars: error.vars } : { key, vars: vars || {} };
+  job.li.dataset.state = state;
+  renderJobStatus(job);
+  if (ratio != null) job.li.querySelector('.job-bar > div').style.width = `${Math.round(ratio * 100)}%`;
+}
+function renderJobStatus(job) {
+  const s = job.li.querySelector('.job-status');
+  s.textContent = job.status.text ?? t(job.status.key, job.status.vars);
+  s.className = 'job-status' + (job.state === 'error' ? ' err' : '');
+}
+
+function removeJob(job) {
+  if (job.state === 'running') return;
+  if (job.url) URL.revokeObjectURL(job.url);
+  for (const f of job.outputs || []) URL.revokeObjectURL(f.url);
+  job.li.remove();
+  jobs.splice(jobs.indexOf(job), 1);
+  refreshQueueEmpty();
+  updateRunButton();
+}
+
+function refreshQueueEmpty() {
+  const empty = el.queue.querySelector('.empty');
+  if (jobs.length && empty) empty.remove();
+  if (!jobs.length && !empty) {
+    el.queue.innerHTML = '<li class="empty" data-i18n="queue.empty"></li>';
+    applyStatic(el.queue);
+  }
+}
+
+el.clear.addEventListener('click', () => {
+  for (const j of [...jobs]) if (j.state !== 'running') removeJob(j);
+});
+
+function updateRunButton() {
+  const pending = jobs.some((j) => j.state === 'pending');
+  el.run.disabled = running || !pending || !!loading || !ffmpeg?.loaded;
+  el.run.textContent = running ? t('btn.running') : t('btn.run');
+  el.cancel.hidden = !running;
+}
+
+// ---------------------------------------------------------------------------
+// 変換
+// ---------------------------------------------------------------------------
+function parseTime(s) {
+  s = (s || '').trim();
+  if (!s) return null;
+  const parts = s.split(':').map(Number);
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) throw new LocalizedError('err.time', { value: s });
+  return parts.reduce((acc, n) => acc * 60 + n, 0);
+}
+
+function readOptions() {
+  const f = getFieldValues();
+  const target = Number(f.target);
+  return {
+    start: parseTime(f.start),
+    end: parseTime(f.end),
+    width: f.width ? Math.max(16, Math.round(Number(f.width) / 2) * 2) : null,
+    crf: Number(f.crf),
+    fps: Math.min(60, Math.max(1, Number(f.fps) || 12)),
+    abr: f.abr,
+    mute: f.mute,
+    target: Number.isFinite(target) && target > 0 ? target : 10,
+    splitBy: f.splitBy === 'count' ? 'count' : 'time',
+    splitTime: (() => { try { return parseTime(f.splitTime); } catch { return null; } })(),
+    splitCount: Math.min(100, Math.max(2, Math.round(Number(f.splitCount)) || 2)),
+    splitExact: f.splitExact,
+  };
+}
+
+// シェル風の引数分割（"..." と '...' に対応）
+function splitArgs(str) {
+  const out = [];
+  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
+  let m;
+  while ((m = re.exec(str))) out.push(m[1] ?? m[2] ?? m[3]);
+  return out;
+}
+
+const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
+
+// ffmpeg にはローカルファイル（WORKERFS / MEMFS）以外を開かせない。
+// 各入力（-i）の直前と出力の直前に置くことで、tcp:// http:// data: concat: などのプロトコルを拒否させる。
+const LOCAL_ONLY = ['-protocol_whitelist', 'file'];
+
+// カスタム引数の検証。問題があればエラーメッセージ、なければ null
+// ※ 外部通信は CSP と Worker 内の通信遮断で止めている。ここは誤用・悪意あるプリセットへの追加の制限。
+//   出力は最後の {out} の 1 つだけ、入力は -i {in} だけに限定する（許可リスト方式）。
+const NOARG_FLAGS = new Set([
+  '-an', '-vn', '-sn', '-dn', '-y', '-n', '-shortest', '-hide_banner', '-nostats', '-stats', '-copyts',
+  '-start_at_zero', '-accurate_seek', '-noaccurate_seek', '-re', '-autorotate', '-noautorotate', '-nostdin',
+]);
+const BANNED_OPTS = /^-(protocol_(white|black)list|filter_script|filter_complex_script|\/.*|attach|dump_attachment|stdin|report|progress|vstats(_file)?|passlogfile)(:|$)/i;
+const BANNED_FORMATS = new Set(['tee', 'lavfi', 'concat', 'data', 'hls', 'dash', 'segment', 'ssegment', 'stream_segment', 'image2', 'image2pipe', 'fifo', 'rtp', 'rtsp', 'rtp_mpegts']);
+// ファイルや URL を自分で開くフィルタ（@インスタンス名も考慮）
+const BANNED_FILTERS = /(^|[^a-z0-9_])(a?movie|subtitles|ass|a?sendcmd|a?zmq|lv2|ladspa|sofalizer|frei0r|dnn_\w+|sr|derain|dnn_processing)(@[^=,;\[\]]*)?\s*(=|,|;|\[|$)/i;
+// プロトコル名らしき「xxx:」（引用符・エスケープを外した後で、区切り記号の直後にあるもの）
+const PROTOCOL_LIKE = /(^|[=,;:'"\[\]@|\s])(async|bluray|cache|concat|concatf|crypto|data|fd|ffrtmpcrypt|ffrtmphttp|file|ftp|gopher|gophers|hls|https?|httpproxy|icecast|ipfs|ipns|md5|mmsh|mmst|pipe|prompeg|rtmpe?s?|rtmpt[es]?|rtp|sctp|srtp|srt|subfile|tcp|tee|tls|udp|udplite|unix|zmq)\s*:/i;
+const normalizeToken = (s) => s.replace(/[\\'"]/g, '');
+
+// 戻り値: 問題があれば { key, vars }（翻訳キー）、なければ null
+function checkCustomArgs(str) {
+  const bad = (key, vars = {}) => ({ key, vars });
+  if (CONTROL_CHARS.test(str)) return bad('arg.control');
+  const tok = splitArgs(str);
+  if (!tok.length) return bad('arg.empty');
+  if (tok[tok.length - 1] !== '{out}') return bad('arg.lastOut');
+  let sawIn = false;
+  for (let i = 0; i < tok.length; i++) {
+    const a = tok[i];
+    const n = normalizeToken(a);
+    if (n.includes('://') || PROTOCOL_LIKE.test(n)) return bad('arg.url', { arg: a });
+    if (BANNED_FILTERS.test(n)) return bad('arg.filter', { arg: a });
+    if (a === '{out}') { if (i !== tok.length - 1) return bad('arg.outOnce'); continue; }
+    if (a.includes('{out}') || (a.includes('{in}') && a !== '{in}')) return bad('arg.standalone');
+    if (a.startsWith('-') && !/^-\d/.test(a)) {
+      if (BANNED_OPTS.test(a)) return bad('arg.banned', { arg: a });
+      if (NOARG_FLAGS.has(a)) continue;
+      const v = tok[i + 1];
+      if (v === undefined || v === '{out}') return bad('arg.noValue', { arg: a });
+      if (a === '-i') { if (v !== '{in}') return bad('arg.inputOnlyIn'); sawIn = true; }
+      else if (v === '{in}') return bad('arg.inAfterI');
+      if (/^-f(:|$)/.test(a) && BANNED_FORMATS.has(v.toLowerCase())) return bad('arg.format', { arg: v });
+      const nv = normalizeToken(v);
+      if (nv.includes('://') || PROTOCOL_LIKE.test(nv)) return bad('arg.url', { arg: v });
+      if (BANNED_FILTERS.test(nv)) return bad('arg.filter', { arg: v });
+      i++;   // 値を読み飛ばす
+      continue;
+    }
+    // オプションの値でも {out} でもない単独の引数 ＝ 追加の出力ファイルになるので禁止
+    return bad('arg.extraOutput', { arg: a });
+  }
+  if (!sawIn) return bad('arg.needIn');
+  return null;
+}
+
+function buildCommand(p, o, inPath, outPath, info) {
+  if (p.id === 'custom') {
+    const err = checkCustomArgs(FIELDS.custom.value);
+    if (err) throw new LocalizedError(err.key, err.vars);
+    const args = [];
+    const tokens = splitArgs(FIELDS.custom.value);
+    tokens.forEach((tok, i) => {
+      if (tok === '-i') args.push(...LOCAL_ONLY);
+      if (i === tokens.length - 1) args.push(...LOCAL_ONLY, '-threads', '1');
+      args.push(tok.replaceAll('{in}', inPath).replaceAll('{out}', outPath));
+    });
+    return ['-hide_banner', '-y', ...args];
+  }
+  const useTrim = p.opts.includes('trim');
+  const pre = [];
+  if (useTrim && o.start != null) pre.push('-ss', String(o.start));
+  const dur = useTrim && o.end != null ? o.end - (o.start || 0) : null;
+  if (dur != null && dur <= 0) throw new LocalizedError('err.endBeforeStart');
+  return [
+    '-hide_banner', '-y',
+    ...pre, ...LOCAL_ONLY, '-i', inPath,
+    ...(dur != null ? ['-t', String(dur)] : []),
+    ...p.args(o, info),
+    // シングルスレッド版 core ではエンコーダのスレッド自動設定でクラッシュすることがあるため固定
+    '-threads', '1',
+    ...LOCAL_ONLY,
+    outPath,
+  ];
+}
+
+// 入力の長さ（秒）と映像の有無を ffmpeg のログから読む
+async function probeInfo(ff, inPath) {
+  logCapture = [];
+  let text = '';
+  try {
+    await ff.exec(['-hide_banner', ...LOCAL_ONLY, '-i', inPath]);   // 出力指定なしなのでエラー終了するが、情報はログに出る
+  } finally {
+    text = logCapture.join('\n');
+    logCapture = null;
+  }
+  const m = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (!m) throw new LocalizedError('err.duration');
+  const duration = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  // MP3 のジャケット画像など（attached pic）は映像として数えない
+  const hasVideo = text.split('\n').some((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
+  return { duration, hasVideo };
+}
+
+async function runJob(job, p, o) {
+  const ff = await loadEngine();
+  let ext = p.ext;
+  if (p.id === 'custom') {
+    ext = cleanOption('customExt', FIELDS.customExt.value.trim());
+    if (!ext) throw new LocalizedError('err.ext', { list: CUSTOM_EXTS.join(' ') });
+  }
+  const mountDir = `/in${job.id}`;
+  const inPath = `${mountDir}/${job.file.name}`;
+  let outName = '';
+  let outPath = '';
+
+  setJob(job, 'running', 'job.preparing', {}, 0);
+
+  // WORKERFS でマウントすると、ファイル全体を wasm メモリへコピーせずに読める
+  // 実行前のルート直下を記録しておき、実行後に増えたファイルを消す（MEMFS にゴミを残さない）
+  const before = new Set((await ff.listDir('/').catch(() => [])).map((e) => e.name));
+  await ff.createDir(mountDir);
+  await ff.mount('WORKERFS', { files: [job.file] }, mountDir);
+  const t0 = performance.now();
+
+  try {
+    const info = {};
+    if (p.needsDuration) {
+      const probe = await probeInfo(ff, inPath);
+      const from = o.start || 0;
+      const to = o.end != null ? Math.min(o.end, probe.duration) : probe.duration;
+      info.duration = Math.max(0.1, to - from);
+      info.hasVideo = probe.hasVideo;
+    }
+    if (p.outExt) ext = p.outExt(o, info, job.file.name);
+    if (p.multi) {
+      outName = `${baseName(job.file.name)}_partNNN.${ext}`;
+      outPath = `/out${job.id}_%03d.${ext}`;
+    } else {
+      outName = `${baseName(job.file.name)}.${ext}`;
+      if (outName.toLowerCase() === job.file.name.toLowerCase()) outName = `${baseName(job.file.name)}_converted.${ext}`;
+      outPath = `/out${job.id}.${p.ffExt || ext}`;
+    }
+    const args = buildCommand(p, o, inPath, outPath, info);
+    appendLog(`\n=== ${job.file.name} → ${outName}\n$ ffmpeg ${args.join(' ')}`);
+
+    currentProgress = (r) => {
+      if (Number.isFinite(r) && r >= 0 && r <= 1) {
+        const sec = (performance.now() - t0) / 1000;
+        setJob(job, 'running', 'job.progress', { pct: Math.round(r * 100), sec: sec.toFixed(0) }, r);
+      }
+    };
+    setJob(job, 'running', 'job.converting', {}, 0);
+
+    const code = await ff.exec(args);
+    currentProgress = null;
+    if (cancelled) throw new LocalizedError('job.cancelled');
+    if (code !== 0) throw new LocalizedError('err.ffmpeg', { code });
+    if (p.multi) {
+      await collectParts(ff, job, ext, t0);
+      return;
+    }
+    const data = await ff.readFile(outPath);
+    const mime = p.mime || 'application/octet-stream';
+    let blob = new Blob([data.buffer], { type: p.ffExt ? `image/${p.ffExt}` : mime });
+    if (p.post) blob = await p.post(blob);
+    job.url = URL.createObjectURL(blob);
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    setJob(job, 'done', 'job.done', { size: fmtSize(blob.size), sec }, 1);
+    showResult(job, outName, mime);
+  } finally {
+    currentProgress = null;
+    if (ffmpeg?.loaded) {
+      // 失敗時も途中まで書かれた出力を消す（残すと wasm のメモリを圧迫する）
+      if (outPath && !p.multi) await ff.deleteFile(outPath).catch(() => {});
+      await ff.unmount(mountDir).catch(() => {});
+      await ff.deleteDir(mountDir).catch(() => {});
+      for (const e of await ff.listDir('/').catch(() => [])) {
+        if (!e.isDir && !before.has(e.name)) await ff.deleteFile(`/${e.name}`).catch(() => {});
+      }
+    }
+  }
+}
+
+// 分割の出力（/out{id}_000.ext …）を読み出して一覧表示する
+async function collectParts(ff, job, ext, t0) {
+  const prefix = `out${job.id}_`;
+  const names = (await ff.listDir('/')).filter((e) => !e.isDir && e.name.startsWith(prefix)).map((e) => e.name).sort();
+  if (!names.length) throw new LocalizedError('err.noParts');
+  const digits = Math.max(3, String(names.length).length);
+  const mime = MIME_BY_EXT[ext] || 'application/octet-stream';
+  const outputs = [];
+  for (let i = 0; i < names.length; i++) {
+    const data = await ff.readFile(`/${names[i]}`);
+    await ff.deleteFile(`/${names[i]}`).catch(() => {});
+    const blob = new Blob([data.buffer], { type: mime });
+    outputs.push({
+      name: `${baseName(job.file.name)}_part${String(i + 1).padStart(digits, '0')}.${ext}`,
+      blob, crc: crc32(data), url: URL.createObjectURL(blob),
+    });
+  }
+  job.outputs = outputs;
+  const total = outputs.reduce((s, f) => s + f.blob.size, 0);
+  const sec = ((performance.now() - t0) / 1000).toFixed(1);
+  setJob(job, 'done', 'job.parts', { n: outputs.length, size: fmtSize(total), sec }, 1);
+  showParts(job, total);
+}
+
+function showParts(job, total) {
+  const actions = job.li.querySelector('.job-actions');
+  actions.innerHTML = '';
+  const zipBtn = i18nButton('job.zip', () => {
+    const zip = makeZip(job.outputs);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(zip);
+    a.download = `${baseName(job.file.name)}_parts.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  });
+  zipBtn.className = 'dl';
+  if (total > ZIP_MAX_BYTES) { zipBtn.disabled = true; zipBtn.dataset.i18nTitle = 'job.zipTooLarge'; zipBtn.title = t('job.zipTooLarge'); }
+  actions.appendChild(zipBtn);
+  actions.appendChild(i18nButton('job.remove', () => removeJob(job)));
+
+  const ul = document.createElement('ul');
+  ul.className = 'parts';
+  for (const f of job.outputs) {
+    const li = document.createElement('li');
+    const a = document.createElement('a');
+    a.href = f.url;
+    a.download = f.name;
+    a.textContent = f.name;
+    const size = document.createElement('span');
+    size.textContent = fmtSize(f.blob.size);
+    li.append(a, size);
+    ul.appendChild(li);
+  }
+  job.li.appendChild(ul);
+}
+
+function showResult(job, outName, mime) {
+  const actions = job.li.querySelector('.job-actions');
+  actions.innerHTML = '';
+  const a = i18nButton('job.download', null, 'a');
+  a.href = job.url;
+  a.download = outName;
+  a.className = 'dl';
+  actions.appendChild(a);
+  actions.appendChild(i18nButton('job.remove', () => removeJob(job)));
+
+  let media = null;
+  if (mime.startsWith('video/')) { media = document.createElement('video'); media.controls = true; media.muted = true; }
+  else if (mime.startsWith('audio/')) { media = document.createElement('audio'); media.controls = true; }
+  else if (mime.startsWith('image/')) { media = document.createElement('img'); media.alt = outName; }
+  if (media) {
+    media.className = 'preview';
+    media.src = job.url;
+    job.li.appendChild(media);
+  }
+}
+
+el.run.addEventListener('click', async () => {
+  if (running) return;
+  let o;
+  try { o = readOptions(); } catch (e) { alert(e.message); return; }
+  const p = byId(selection.preset);
+  running = true;
+  cancelled = false;
+  updateRunButton();
+  for (const job of jobs.filter((j) => j.state === 'pending')) {
+    if (cancelled) break;
+    try {
+      await runJob(job, p, o);
+    } catch (e) {
+      if (cancelled) {
+        job.wasCancelled = true;
+        setJob(job, 'error', 'job.cancelled', {}, 1);
+      } else {
+        setJob(job, 'error', null, null, 1, e);
+        const retry = i18nButton('job.retry', () => {
+          retry.remove();
+          setJob(job, 'pending', 'job.pending', {}, 0);
+          updateRunButton();
+        });
+        job.li.querySelector('.job-actions').prepend(retry);
+      }
+      appendLog(`!! ${e?.message || e}`);
+    }
+  }
+  running = false;
+  if (cancelled) {
+    for (const j of jobs) {
+      if (j.wasCancelled) { j.wasCancelled = false; setJob(j, 'pending', 'job.pending', {}, 0); }
+    }
+  }
+  updateRunButton();
+});
+
+el.cancel.addEventListener('click', () => {
+  if (!running || !ffmpeg) return;
+  cancelled = true;
+  ffmpeg.terminate();   // ワーカーを停止。次回実行時に再ロードされる
+  ffmpeg = null;
+  setEngine('loading', 'engine.restarting', 1);
+  loadEngine().catch(() => {});
+});
+
+// ---------------------------------------------------------------------------
+// 起動
+// ---------------------------------------------------------------------------
+// 言語：保存値 → ブラウザの設定 の順に決める
+setLang(detectLang(store.get('lang', null)));
+applyStatic();
+const langBtn = document.getElementById('langBtn');
+langBtn.addEventListener('click', () => {
+  setLang(getLang() === 'ja' ? 'en' : 'ja');
+  store.set('lang', getLang());
+  refreshLanguage();
+});
+
+// 表示中の文言をすべて現在の言語で描き直す
+function refreshLanguage() {
+  applyStatic();
+  renderQuick();
+  renderFormats();
+  renderMy();               // updateSelectionUI も呼ばれる
+  el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
+  for (const j of jobs) renderJobStatus(j);
+  updateRunButton();
+}
+
+myPresets = sanitizePresets(store.get('mypresets', []));
+renderQuick();
+renderFormats();
+renderMy();
+let saved = store.get('state', null);
+if (!saved || typeof saved !== 'object') saved = null;
+if (saved?.fields && typeof saved.fields === 'object') {
+  // 保存値も検証してから反映する（不正な値は初期値のまま）
+  const f = {};
+  for (const k of Object.keys(FIELDS)) {
+    if (!own(saved.fields, k)) continue;
+    const v = cleanOption(k, saved.fields[k]);
+    if (v !== undefined) f[k] = v;
+  }
+  setFieldValues(f);
+}
+if (saved?.selection && typeof saved.selection === 'object' && byId(saved.selection.preset)) {
+  selection = {
+    preset: saved.selection.preset,
+    my: myPresets.some((m) => m.id === saved.selection.my) ? saved.selection.my : null,
+  };
+}
+updateSelectionUI();
+showTab(['quick', 'format', 'my'].includes(saved?.tab) ? saved.tab : 'quick');
+el.crfOut.textContent = FIELDS.crf.value;
+updateRunButton();
+loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));

@@ -1,0 +1,186 @@
+# かんたん動画・音声変換
+
+[ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) を使った、ブラウザだけで動くメディア変換サイトです。
+ファイルはサーバーに送信されず、すべて閲覧者のブラウザ内で処理されます。
+ビルド不要の静的ファイルだけで構成されているので、GitHub Pages にそのまま置けます。
+
+画面は日本語と英語に対応しています（ブラウザの言語設定で自動選択。右上のボタンで切り替え、選択は保存されます）。文言は `i18n.js` にまとめています。
+
+## できること
+
+### よく使う（一般向け）
+
+| プリセット | 内容 |
+|---|---|
+| MP4に変換 | H.264 / AAC 160kbps（iPhone の MOV などを汎用 MP4 に） |
+| 動画を軽くする | 長辺 1280px・CRF 28・AAC 96kbps |
+| 分割する | 一定の長さごと／N 等分。標準は再エンコードなしで高速（映像はキーフレーム単位）、「ぴったり分割」は再エンコードして指定位置で正確に区切る。個別保存または ZIP（無圧縮・4GB 未満）でまとめて保存 |
+| サイズを指定して圧縮 | 目標 MB と動画の長さからビットレートを計算（解像度も自動で調整） |
+| SNS投稿用 | 長辺 1920px・30fps・H.264 High・AAC 128kbps |
+| 音声を取り出す | MP3 192kbps |
+| GIFアニメを作る | パレット最適化 GIF（幅・fps 指定可） |
+| 静止画を切り出す | 開始位置のフレームを PNG で |
+| 画像を軽くする | WebP 品質 80 |
+
+### 形式を指定（詳細）
+
+| 種別 | 出力 |
+|---|---|
+| 動画 | MP4（H.264/AAC）、WebM（VP8/Opus）、GIF、MP4 への詰め替え（再エンコードなし） |
+| 音声 | MP3、M4A（AAC）、Opus（Ogg）、WAV、FLAC |
+| 画像 | PNG、JPEG、WebP（動画を入れた場合は開始位置の 1 フレーム） |
+| カスタム | ffmpeg 引数を直接指定（`{in}` / `{out}` を置換） |
+
+オプション：開始・終了位置での切り出し、横幅、画質（CRF）、フレームレート、音声ビットレート、音声削除。
+複数ファイルをまとめて投入でき、順番に変換されます。
+
+### マイプリセット
+
+- 「形式を指定」やカスタム引数で作った設定に名前を付けて保存できます（ブラウザの localStorage に保存）。
+- **エクスポート**で JSON ファイルに書き出し、別のブラウザや PC で**インポート**できます。
+  同じ名前のプリセットは上書きされます。
+- 最後に使った設定・タブはリロード後も復元されます。
+
+エクスポート形式：
+
+```json
+{
+  "format": "kantan-henkan-presets",
+  "version": 1,
+  "presets": [
+    { "name": "720p軽量", "preset": "mp4", "options": { "width": "720", "crf": "30", "abr": "128k" } }
+  ]
+}
+```
+
+`preset` には `mp4` `webm` `gif` `remux` `mp3` `m4a` `opus` `wav` `flac` `png` `jpg` `webp` `custom` などの ID を、
+`options` には `start` `end` `width` `crf` `fps` `abr` `mute` `target` `custom` `customExt` を指定できます。
+
+## GitHub Pages で公開する
+
+1. GitHub で新しいリポジトリを作成（Public）
+2. このフォルダの中身をリポジトリのルートに置いて push
+   ```sh
+   git init
+   git add .
+   git commit -m "Initial commit"
+   git branch -M main
+   git remote add origin https://github.com/<ユーザー名>/<リポジトリ名>.git
+   git push -u origin main
+   ```
+3. リポジトリの **Settings → Pages** で
+   - Source: **Deploy from a branch**
+   - Branch: **main** / **/(root)**
+4. 1〜2 分後に `https://<ユーザー名>.github.io/<リポジトリ名>/` で公開されます
+
+`vendor/core/ffmpeg-core.wasm` は約 31MB です。GitHub の 1 ファイル上限（100MB）内なので Git LFS は不要です
+（LFS にすると Pages から正しく配信されないので使わないでください）。
+
+## ローカルで試す
+
+ES Modules と Web Worker を使うため、`file://` では動きません。簡易サーバーで開いてください。
+
+```sh
+python -m http.server 8000
+# → http://localhost:8000/
+```
+
+## 設計メモ
+
+- **シングルスレッド版の core を使用**しています。マルチスレッド版（`@ffmpeg/core-mt`）は `SharedArrayBuffer` が必要で、
+  そのためには COOP/COEP ヘッダーが要りますが、GitHub Pages ではヘッダーを設定できないためです。
+- ffmpeg.wasm の Worker は同一オリジンでないと起動できないため、CDN ではなく `vendor/` に同梱しています。
+- 入力ファイルは `WORKERFS` でマウントし、wasm メモリへの丸ごとコピーを避けています。それでも wasm のメモリ上限があるため、
+  目安として 1〜2GB を超えるファイルは失敗することがあります。
+- このビルドでは `mjpeg` エンコーダと `libvpx-vp9` がクラッシュすることがあったため、
+  JPEG は PNG で書き出してからブラウザの Canvas で JPEG 化し、WebM は VP8 にしています。
+  また全プリセットで `-threads 1` を指定しています。
+
+## セキュリティ
+
+「ローカルのファイルを変換するだけ」のサイトなので、ffmpeg のネットワーク機能は使いません。
+外部への送信は **CSP を一番外側の防御**とし、その内側に ffmpeg のソケットを止める仕組みと、引数の制限を重ねています。
+CSP は外さないでください。
+
+### 1. CSP（`index.html` の `<meta>`）
+
+```
+default-src 'none';
+script-src 'self' blob: 'wasm-unsafe-eval';
+worker-src blob:; child-src blob:;
+connect-src 'self' blob:;
+img-src 'self' blob: data:;
+media-src blob:;
+style-src 'self';
+base-uri 'none'; form-action 'none'
+```
+
+- `fetch` / XHR / `sendBeacon` / WebSocket は自サイトと `blob:` のみ。画像・メディアの外部読み込みも不可。
+- ffmpeg の Worker は `blob:` URL から起動しているので、ページの CSP が Worker 内にも引き継がれます。
+- `child-src blob:` は `worker-src` に対応していない古いブラウザ向けです。
+- GitHub Pages はヘッダーを設定できないため `<meta>` で指定しています（`frame-ancestors` や `report-uri` は効きません）。
+
+### 2. Worker 内の通信 API を無効化（`tools/build-worker.mjs`）— ffmpeg のソケットを止める
+
+`vendor/ffmpeg/worker.bundle.js` の先頭で、`fetch` / `XMLHttpRequest` / `importScripts` を `blob:` 以外に使えないようにし、
+`WebSocket` / `EventSource` / `WebTransport` などを無効化しています。
+ffmpeg-core（Emscripten）の `tcp://` などのソケットは WebSocket で実装されているため、CSP に関係なく接続できません。
+差し替えに失敗した場合は Worker の起動自体を止めます（保護なしでは動かない）。
+これは ffmpeg のソケットを止めるためのもので、Worker 内で任意の JavaScript が動いた場合のサンドボックスではありません
+（その場合の防御は CSP です。ffmpeg の引数から JavaScript を実行させる手段はありません）。
+
+### 3. ffmpeg の入出力の制限（`app.js`）— 誤用・悪意あるプリセット対策
+
+- 入力（`-i`）と出力の直前に `-protocol_whitelist file` を付け、`tcp` `http` `data` `concat` などを拒否させています。
+  ただし `movie` / `subtitles` フィルタや `tee` などは whitelist の対象外なので、次の引数制限で使えないようにしています。
+
+### カスタム引数・インポートの制限
+
+- カスタム引数は許可リスト方式で検証します。入力は `-i {in}` のみ、出力は最後の `{out}` の 1 つだけ（追加の出力は不可）。
+  引用符・エスケープを外したうえで URL・プロトコル指定（`://`、`tcp:` `data:` `pipe:` など）を拒否し、
+  ファイルや URL を開くフィルタ（`movie` `subtitles` `ass` `sendcmd` `zmq` など、`@名前` 付きも含む）、
+  `-f tee` / `lavfi` / `concat` などのフォーマット、`-protocol_whitelist` の上書き・`-attach`・`-filter_script` なども拒否します。
+  制御文字（表示の向きを変える文字など）を含む引数も拒否します。
+- 出力拡張子は動画・音声・画像・字幕の許可リストのみ（`.exe` `.html` などは作れません）。
+- インポートは 1MB・200 件まで。値はすべて検証し、不正なものは除外します。
+  カスタム引数を含むファイルは、取り込む前に中身を表示して確認を求めます。
+- 保存容量が足りずに保存できなかった場合は、元に戻してお知らせします。
+
+### 公開時の注意
+
+- `https://<ユーザー名>.github.io/` の配下は**同じオリジン**です。同じアカウントの他のページ（特に第三者のコードや
+  信頼できないページ）に XSS があると、このサイトにも影響します。気になる場合は独自ドメインを割り当ててください。
+- Settings → Pages で **Enforce HTTPS** を有効にしてください。
+
+## 同梱ライブラリの更新
+
+```sh
+npm i @ffmpeg/ffmpeg @ffmpeg/util @ffmpeg/core
+cp node_modules/@ffmpeg/ffmpeg/dist/esm/*.js vendor/ffmpeg/
+cp node_modules/@ffmpeg/util/dist/esm/*.js   vendor/util/
+cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.* vendor/core/
+node tools/build-worker.mjs   # Worker を 1 ファイルにまとめ直す
+```
+
+## 特許について
+
+このサイトは FFmpeg（ffmpeg.wasm）をそのまま利用しているだけで、H.264/AVC・H.265/HEVC・AAC などの
+コーデックに関する特許ライセンスは含まれていません。下記のライセンス（GPL・MIT ほか）は著作権の許諾であり、
+特許の許諾ではありません。国や利用目的によって特許権者からのライセンスが必要な場合は、利用者ご自身の責任で
+確認・取得してください。本サイトは無保証で提供されます。
+
+## ライセンス
+
+サイト本体（`index.html` / `app.js` / `style.css`）は MIT ライセンスです。
+同梱の `@ffmpeg/core` は GPL-2.0-or-later です。詳しくは [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)、
+各ライセンスの全文は [licenses/](licenses/) を参照してください。
+
+### GPL の対応ソースの公開（公開前に必須）
+
+ffmpeg-core のバイナリを配布するので、同じ場所で対応するソースも入手できるようにします。
+
+```sh
+bash tools/fetch-sources.sh          # /tmp/ffmpeg-core-0.12.10-sources.tar.gz（約 80MB）ができる
+```
+
+GitHub の **Releases** で新しいリリースを作り、できた tar.gz を添付してください。

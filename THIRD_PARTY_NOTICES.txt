@@ -1,0 +1,114 @@
+THIRD-PARTY NOTICES / 第三者ソフトウェアのライセンス表記
+=====================================================================
+
+このサイトは以下のソフトウェアを vendor/ に同梱して配布しています（いずれも未改変）。
+各ライセンスの全文は licenses/ フォルダにあります。
+
+---------------------------------------------------------------------
+1. ffmpeg.wasm（JavaScript ラッパー）
+---------------------------------------------------------------------
+  vendor/ffmpeg/   @ffmpeg/ffmpeg 0.12.15   MIT License
+  vendor/util/     @ffmpeg/util   0.12.2    MIT License
+  vendor/ffmpeg/worker.bundle.js は vendor/ffmpeg/ の worker.js・const.js・errors.js を
+  tools/build-worker.mjs で 1 ファイルに連結し、通信 API を無効化するコードを先頭に追加したものです。
+
+  Copyright (c) 2019 Jerome Wu
+  ライセンス全文: licenses/ffmpeg.wasm-MIT-LICENSE.txt
+  https://github.com/ffmpegwasm/ffmpeg.wasm
+
+---------------------------------------------------------------------
+2. ffmpeg-core（WebAssembly 版 FFmpeg 本体）
+---------------------------------------------------------------------
+  vendor/core/ffmpeg-core.js, vendor/core/ffmpeg-core.wasm
+  @ffmpeg/core 0.12.10    GNU General Public License v2.0 or later (GPL-2.0-or-later)
+
+  x264・x265 を含んで --enable-gpl でビルドされているため、全体として GPL-2.0-or-later です。
+  GPL 全文: licenses/GPL-2.0.txt
+
+  このバイナリは無保証です（GPL-2.0 第 11 条・第 12 条）。
+
+  ■ 対応するソースコード
+  このバイナリは次のソースからビルドされています。
+
+    ffmpeg.wasm  https://github.com/ffmpegwasm/ffmpeg.wasm
+                 commit 71aa99d37c02a7b4c435275ca9ef50e612f6efa1
+                 （"RELEASE: @ffmpeg/core and @ffmpeg/core-mt v0.12.10", 2025-01-07）
+                 ビルド手順: Dockerfile, build/*.sh, Makefile
+
+  Dockerfile で固定されている各ライブラリ:
+
+    ライブラリ   ソース                                          バージョン / コミット            ライセンス
+    ----------- ----------------------------------------------- ------------------------------- ------------------------
+    FFmpeg      https://github.com/FFmpeg/FFmpeg                 n5.1.4                          GPL-2.0-or-later（--enable-gpl）
+    x264        https://github.com/ffmpegwasm/x264               4-cores @ 33cac6b77d5b9259c552156013a817ab23119612   GPL-2.0-or-later
+    x265        https://github.com/ffmpegwasm/x265               3.4 @ 2bb5520e9596f361bf0ed81b3b8da0d7fd999069       GPL-2.0-or-later
+    libvpx      https://github.com/ffmpegwasm/libvpx             v1.13.1                         BSD-3-Clause + 特許許諾
+    LAME        https://github.com/ffmpegwasm/lame               master @ 2badea1974ae36cb8312afe99cff1e6b3b5decee    LGPL-2.0-or-later
+    libogg      https://github.com/ffmpegwasm/Ogg                v1.3.4                          BSD-3-Clause
+    libtheora   https://github.com/ffmpegwasm/theora             v1.1.1                          BSD-3-Clause
+    Opus        https://github.com/ffmpegwasm/opus               v1.3.1                          BSD-3-Clause
+    libvorbis   https://github.com/ffmpegwasm/vorbis             v1.3.3                          BSD-3-Clause
+    zlib        https://github.com/ffmpegwasm/zlib               v1.2.11                         Zlib
+    libwebp     https://github.com/ffmpegwasm/libwebp            v1.3.2                          BSD-3-Clause + 特許許諾
+    FreeType    https://github.com/ffmpegwasm/freetype2          VER-2-10-4                      FTL または GPL-2.0（FTL を選択）
+    FriBidi     https://github.com/fribidi/fribidi               v1.0.9                          LGPL-2.1-or-later
+    HarfBuzz    https://github.com/harfbuzz/harfbuzz             5.2.0                           MIT (Old MIT)
+    libass      https://github.com/libass/libass                 0.15.0                          ISC
+    zimg        https://github.com/sekrit-twc/zimg               release-3.0.5                   WTFPL
+
+  これらのソース一式の tar アーカイブは、このサイトのリポジトリの GitHub Releases で
+  バイナリと同時に配布します（作成手順: tools/fetch-sources.sh）。
+  入手できない場合はリポジトリの Issues でご連絡ください。
+
+  ビルド環境: Emscripten 3.1.40（emscripten/emsdk:3.1.40）。wasm には Emscripten のランタイムと、
+  その同梱ライブラリ（musl libc: MIT、libc++ / libc++abi / compiler-rt: Apache-2.0 WITH LLVM-exception ほか）
+  が静的リンクされています。ライセンス: licenses/emscripten-LICENSE.txt
+
+---------------------------------------------------------------------
+3. 各ライブラリの著作権表示・ライセンス全文
+---------------------------------------------------------------------
+  licenses/GPL-2.0.txt              GNU GPL v2（FFmpeg, x264, x265）
+  licenses/LGPL-2.1.txt             GNU LGPL v2.1（FFmpeg の LGPL 部分）
+  licenses/FFmpeg-LICENSE.md        FFmpeg のライセンス説明
+  licenses/x264-COPYING.txt
+  licenses/x265-COPYING.txt
+  licenses/libvpx-LICENSE.txt       Copyright (c) 2010, The WebM Project authors.
+  licenses/libvpx-PATENTS.txt
+  licenses/lame-COPYING.txt         LGPL
+  licenses/libogg-COPYING.txt       Copyright (c) 2002, Xiph.org Foundation
+  licenses/libtheora-COPYING.txt    Copyright (C) 2002-2009 Xiph.org Foundation
+  licenses/opus-COPYING.txt         Copyright 2001-2011 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, ほか
+  licenses/libvorbis-COPYING.txt    Copyright (c) 2002-2008 Xiph.org Foundation
+  licenses/zlib-README.txt          Copyright (C) 1995-2017 Jean-loup Gailly and Mark Adler
+  licenses/libwebp-COPYING.txt      Copyright (c) 2010, Google Inc.
+  licenses/libwebp-PATENTS.txt
+  licenses/freetype-LICENSE.txt
+  licenses/freetype-FTL.txt         Portions of this software are copyright © 2020 The FreeType Project (www.freetype.org). All rights reserved.
+  licenses/fribidi-COPYING.txt      LGPL-2.1
+  licenses/harfbuzz-COPYING.txt
+  licenses/libass-COPYING.txt
+  licenses/zimg-COPYING.txt
+  licenses/emscripten-LICENSE.txt   Emscripten（同梱の musl, libc++ 等のライセンス一覧を含む）
+
+  FFmpeg is a trademark of Fabrice Bellard, originator of the FFmpeg project.
+
+---------------------------------------------------------------------
+4. このサイト本体
+---------------------------------------------------------------------
+  index.html, app.js, style.css, tools/   MIT License（LICENSE を参照）
+
+---------------------------------------------------------------------
+5. 特許について / Patents
+---------------------------------------------------------------------
+  このサイトは FFmpeg（ffmpeg.wasm）をそのまま利用しているだけで、H.264/AVC・H.265/HEVC・AAC などの
+  コーデックに関する特許ライセンスは一切含まれていません。上記の各ライセンス（GPL ほか）は著作権の
+  許諾であり、特許の許諾を与えるものではありません。
+  国や利用目的によっては、これらのコーデックの利用に特許権者からのライセンスが必要となる場合があります。
+  必要なライセンスの確認・取得は、利用者ご自身の責任で行ってください。
+  本サイトは無保証で提供されます。
+
+  This site merely uses FFmpeg (ffmpeg.wasm) as-is and does not include any patent license for
+  codecs such as H.264/AVC, H.265/HEVC or AAC. The licenses above are copyright licenses and do not
+  grant any patent rights. Depending on your country and use, a license from patent holders may be
+  required; obtaining any such license is your own responsibility. This site is provided "AS IS",
+  without warranty of any kind.

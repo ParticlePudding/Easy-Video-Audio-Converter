@@ -1,0 +1,4 @@
+# tools/fetch-sources.sh の出力（Releases に添付するもの。リポジトリには入れない）
+ffmpeg-core-*-sources/
+ffmpeg-core-*-sources.tar.gz
+node_modules/

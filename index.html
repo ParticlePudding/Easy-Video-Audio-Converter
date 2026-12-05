@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <!--
+    Content Security Policy: 外部サーバーへの通信をすべて禁止する。
+    - connect-src 'self' blob:  … fetch/XHR は自サイトと blob: のみ（外部送信不可）
+    - script-src に blob: と 'wasm-unsafe-eval' … ffmpeg の Worker・core を blob: から起動し、WebAssembly を実行するため
+    - Worker は blob: から起動しているので、このポリシーを Worker 内にも引き継ぐ
+    - child-src blob: は worker-src 非対応の古いブラウザ向け
+    - さらに Worker 内では WebSocket/fetch 等を blob: 以外に使えないよう無効化し、ffmpeg にも -protocol_whitelist file を付けている（CSP に依存しない二重の防御）
+    GitHub Pages はレスポンスヘッダーを設定できないため <meta> で指定している（frame-ancestors 等は meta では無効）。
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; child-src blob:; connect-src 'self' blob:; img-src 'self' blob: data:; media-src blob:; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>かんたん動画・音声変換 — アップロード不要・無料</title>
+  <meta name="description" content="動画・音声・画像の形式を無料で変換。MP4・MP3・GIFなどに対応。ファイルはアップロードされず、ブラウザの中だけで処理します。">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff6b35'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">▶</span>
+      <div>
+        <h1 data-i18n="app.name">かんたん動画・音声変換</h1>
+        <p class="tagline" data-i18n="app.tagline">動画・音声・画像の形式を無料で変換。ファイルはパソコンの外に送信されません</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <button type="button" id="langBtn" class="ghost small lang" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
+      <div id="engine" class="engine" data-state="loading">
+        <span class="dot"></span><span id="engineText">エンジンを読み込み中…</span>
+        <div class="engine-bar"><div id="engineBar"></div></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel">
+      <h2><span class="step">1</span><span data-i18n="step1">ファイルを選ぶ</span></h2>
+      <label id="drop" class="drop" tabindex="0">
+        <input id="fileInput" type="file" multiple hidden>
+        <span class="drop-icon" aria-hidden="true">⇪</span>
+        <span class="drop-main" data-i18n="drop.main">ここにドロップ、またはクリックして選択</span>
+        <span class="drop-sub" data-i18n="drop.sub">複数ファイル可・動画 / 音声 / 画像</span>
+      </label>
+
+      <h2><span class="step">2</span><span data-i18n="step2">変換先</span></h2>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="quick" data-i18n="tab.quick">よく使う</button>
+        <button type="button" class="tab" role="tab" data-tab="format" data-i18n="tab.format">形式を指定</button>
+        <button type="button" class="tab" role="tab" data-tab="my" data-i18n="tab.my">マイプリセット</button>
+      </div>
+      <div class="tab-panel" data-tab="quick">
+        <div id="quickList" class="cards" role="radiogroup"></div>
+      </div>
+      <div class="tab-panel" data-tab="format" hidden>
+        <div id="formatList" class="presets" role="radiogroup"></div>
+      </div>
+      <div class="tab-panel" data-tab="my" hidden>
+        <p id="myEmpty" class="note" data-i18n-html="my.empty_html"></p>
+        <ul id="myList" class="my-list" role="radiogroup"></ul>
+        <div class="my-tools">
+          <button type="button" id="exportBtn" class="ghost small" data-i18n="my.export">エクスポート（.json）</button>
+          <button type="button" id="importBtn" class="ghost small" data-i18n="my.import">インポート</button>
+          <input id="importInput" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+
+      <p class="selected"><span data-i18n="selected">選択中：</span><b id="selectedName"></b></p>
+
+      <details id="optionsBox" class="options" open>
+        <summary data-i18n="options">オプション</summary>
+        <div class="grid">
+          <label class="field" data-for="trim"><span data-i18n="opt.start">開始位置</span>
+            <input id="optStart" type="text" data-i18n-placeholder="opt.start.ph" inputmode="decimal">
+          </label>
+          <label class="field" data-for="trim"><span data-i18n="opt.end">終了位置</span>
+            <input id="optEnd" type="text" data-i18n-placeholder="opt.end.ph" inputmode="decimal">
+          </label>
+          <label class="field" data-for="scale"><span data-i18n="opt.width">横幅（px）</span>
+            <input id="optWidth" type="number" min="16" step="2">
+          </label>
+          <label class="field" data-for="crf"><span><span data-i18n="opt.crf">画質</span> <output id="crfOut"></output></span>
+            <input id="optCrf" type="range" min="18" max="36" value="23">
+            <span class="hint" data-i18n="opt.crf.hint">左ほど高画質・大きいファイル</span>
+          </label>
+          <label class="field" data-for="fps"><span data-i18n="opt.fps">フレームレート</span>
+            <input id="optFps" type="number" min="1" max="60" value="12">
+          </label>
+          <label class="field" data-for="abr"><span data-i18n="opt.abr">音声ビットレート</span>
+            <select id="optAbr">
+              <option value="96k">96 kbps</option>
+              <option value="128k">128 kbps</option>
+              <option value="192k" selected>192 kbps</option>
+              <option value="256k">256 kbps</option>
+              <option value="320k">320 kbps</option>
+            </select>
+          </label>
+          <label class="field" data-for="target"><span data-i18n="opt.target">目標サイズ（MB）</span>
+            <input id="optTarget" type="number" min="1" step="1" value="10">
+            <span class="hint" data-i18n="opt.target.hint">Discord 10MB／Gmail 25MB など</span>
+          </label>
+          <label class="field" data-for="split"><span data-i18n="opt.splitBy">分割の方法</span>
+            <select id="optSplitBy">
+              <option value="time" data-i18n="split.byTime">一定の長さごと</option>
+              <option value="count" data-i18n="split.byCount">N 等分</option>
+            </select>
+          </label>
+          <label class="field" data-for="split" data-split="time"><span data-i18n="opt.splitTime">1つの長さ</span>
+            <input id="optSplitTime" type="text" value="1:00" data-i18n-placeholder="opt.splitTime.ph" inputmode="decimal">
+          </label>
+          <label class="field" data-for="split" data-split="count"><span data-i18n="opt.splitCount">分割数</span>
+            <input id="optSplitCount" type="number" min="2" max="100" step="1" value="2">
+          </label>
+          <label class="field check wide" data-for="split">
+            <input id="optSplitExact" type="checkbox"> <span data-i18n="opt.splitExact">ぴったり分割</span>
+          </label>
+          <p class="field wide hint" data-for="split" data-i18n="opt.split.hint"></p>
+          <label class="field check" data-for="mute">
+            <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">音声を削除</span>
+          </label>
+          <label class="field wide" data-for="custom"><span data-i18n-html="opt.custom_html"></span>
+            <input id="optCustom" type="text" value="-i {in} -c:v libx264 -preset veryfast -crf 23 -c:a aac {out}" spellcheck="false">
+          </label>
+          <label class="field" data-for="custom"><span data-i18n="opt.customExt">出力拡張子</span>
+            <input id="optCustomExt" type="text" value="mp4" spellcheck="false">
+          </label>
+        </div>
+        <div class="save-row">
+          <button type="button" id="saveMyBtn" class="ghost small" data-i18n="opt.save">この設定をマイプリセットに保存</button>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button id="runBtn" class="primary" disabled>変換する</button>
+        <button id="cancelBtn" class="ghost" hidden data-i18n="btn.cancel">中止</button>
+        <button id="clearBtn" class="ghost" data-i18n="btn.clear">一覧をクリア</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2><span class="step">3</span><span data-i18n="step3">キュー</span></h2>
+      <ul id="queue" class="queue">
+        <li class="empty" data-i18n="queue.empty">まだファイルがありません</li>
+      </ul>
+      <details class="log">
+        <summary data-i18n="log">ffmpeg ログ</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p data-i18n="foot.1"></p>
+    <p data-i18n-html="foot.2_html"></p>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
