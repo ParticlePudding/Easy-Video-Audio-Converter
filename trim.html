@@ -52,6 +52,7 @@
           <div class="trim-length" aria-live="polite">
             <span data-i18n="trim.selLength">選択の長さ</span>
             <output id="lenBig">0.00</output><span data-i18n="trim.sec">秒</span>
+            <span class="trim-len-frames frame-only" hidden><output id="lenFramesBig">0</output> <span data-i18n="trim.frames">フレーム</span></span>
           </div>
         </div>
 
@@ -60,7 +61,7 @@
             <button type="button" id="playSel" class="primary small" data-i18n="trim.playSel">▶ 選択範囲を再生</button>
             <button type="button" id="playAll" class="ghost small" data-i18n="trim.play">▶ 再生</button>
             <label class="check"><input type="checkbox" id="loop"> <span data-i18n="trim.loop">ループ</span></label>
-            <span class="trim-time"><span data-i18n="trim.position">現在位置</span> <output id="posOut">0.00</output></span>
+            <span class="trim-time"><span data-i18n="trim.position">現在位置</span> <output id="posOut">0.00</output><span class="frame-only" hidden> ・ <span data-i18n="trim.frameShort">フレーム</span> <output id="posFrame">0</output></span></span>
           </div>
           <div class="trim-zoom">
             <button type="button" id="zoomOut" class="ghost small" data-i18n-title="trim.zoomOut" aria-label="zoom out">−</button>
@@ -81,6 +82,11 @@
             <button type="button" class="ghost small" data-nudge="start" data-d="-0.1">−0.1</button>
             <input type="number" id="startIn" step="0.1" min="0" inputmode="decimal">
             <button type="button" class="ghost small" data-nudge="start" data-d="0.1">+0.1</button>
+            <span class="frame-group frame-only" hidden>
+              <button type="button" class="ghost small" data-fnudge="start" data-d="-1">−1f</button>
+              <input type="number" id="startF" class="frame-in" step="1" min="0" inputmode="numeric">
+              <button type="button" class="ghost small" data-fnudge="start" data-d="1">+1f</button>
+            </span>
             <button type="button" id="setStart" class="ghost small" data-i18n="trim.setStart">現在位置を開始に</button>
           </div>
           <div class="trim-edge">
@@ -88,6 +94,11 @@
             <button type="button" class="ghost small" data-nudge="end" data-d="-0.1">−0.1</button>
             <input type="number" id="endIn" step="0.1" min="0" inputmode="decimal">
             <button type="button" class="ghost small" data-nudge="end" data-d="0.1">+0.1</button>
+            <span class="frame-group frame-only" hidden>
+              <button type="button" class="ghost small" data-fnudge="end" data-d="-1">−1f</button>
+              <input type="number" id="endF" class="frame-in" step="1" min="0" inputmode="numeric">
+              <button type="button" class="ghost small" data-fnudge="end" data-d="1">+1f</button>
+            </span>
             <button type="button" id="setEnd" class="ghost small" data-i18n="trim.setEnd">現在位置を終了に</button>
           </div>
           <div class="trim-edge">
@@ -95,9 +106,20 @@
             <button type="button" class="ghost small" data-nudge="len" data-d="-0.1">−0.1</button>
             <input type="number" id="lenIn" step="0.1" min="0.1" inputmode="decimal">
             <button type="button" class="ghost small" data-nudge="len" data-d="0.1">+0.1</button>
+            <span class="frame-group frame-only" hidden>
+              <button type="button" class="ghost small" data-fnudge="len" data-d="-1">−1f</button>
+              <input type="number" id="lenF" class="frame-in" step="1" min="1" inputmode="numeric">
+              <button type="button" class="ghost small" data-fnudge="len" data-d="1">+1f</button>
+            </span>
             <span class="hint" data-i18n="trim.lengthHint">開始位置はそのままで終了を合わせます</span>
           </div>
-          <label class="check"><input type="checkbox" id="snap" checked> <span data-i18n="trim.snap">ドラッグを 0.1 秒単位にそろえる</span></label>
+          <div class="trim-snap">
+            <label class="check"><span data-i18n="trim.snap">ドラッグのそろえ方</span>
+              <select id="snap"></select>
+            </label>
+            <span id="fpsInfo" class="hint frame-only" hidden></span>
+          </div>
+          <p class="hint frame-only" hidden data-i18n="trim.frameHint">フレーム番号は 0 から数えます。終了フレームはそのフレームの手前まで（長さ＝終了−開始）。</p>
         </div>
 
         <div class="trim-export">

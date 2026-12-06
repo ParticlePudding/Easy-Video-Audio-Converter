@@ -13,6 +13,7 @@ const el = {
   zoom: $('zoom'), zoomIn: $('zoomIn'), zoomOut: $('zoomOut'), zoomFit: $('zoomFit'),
   tl: $('tl'), tlInner: $('tlInner'), canvas: $('wave'), waveNote: $('waveNote'),
   startIn: $('startIn'), endIn: $('endIn'), lenIn: $('lenIn'), setStart: $('setStart'), setEnd: $('setEnd'), snap: $('snap'),
+  startF: $('startF'), endF: $('endF'), lenF: $('lenF'), lenFramesBig: $('lenFramesBig'), posFrame: $('posFrame'), fpsInfo: $('fpsInfo'),
   fmt: $('fmt'), quality: $('quality'), abr: $('abr'), mute: $('mute'),
   qualityField: $('qualityField'), abrField: $('abrField'), muteField: $('muteField'),
   exportBtn: $('exportBtn'), cancelBtn: $('cancelBtn'), exportStatus: $('exportStatus'), log: $('log'),
@@ -39,7 +40,52 @@ const state = {
   pps: 100, minPps: 10,
   selPlaying: false,
   mounted: false,
+  fps: null,          // 動画のフレームレート（不明なら null）
+  vfr: false,         // 可変フレームレートらしいとき true
 };
+
+// ---------------------------------------------------------------------------
+// フレーム
+// ---------------------------------------------------------------------------
+// よくある NTSC 系のフレームレートは正確な分数に直す（29.97 → 30000/1001 など）
+function normalizeFps(v) {
+  for (const base of [24, 30, 48, 60, 120]) {
+    const ntsc = (base * 1000) / 1001;
+    if (Math.abs(v - ntsc) < 0.006) return ntsc;
+    if (Math.abs(v - base) < 0.006) return base;
+  }
+  return v;
+}
+const fpsLabel = (f) => (Number.isInteger(f) ? String(f) : f.toFixed(3).replace(/0+$/, ''));
+// 境界（開始・終了）の時刻 → フレーム番号
+const boundaryFrame = (time) => Math.round(time * state.fps);
+// 再生位置の時刻 → いま表示されているフレーム番号
+const shownFrame = (time) => Math.floor(time * state.fps + 1e-3);
+const frameTime = (f) => f / state.fps;
+const isAligned = (time) => !!state.fps && Math.abs(time * state.fps - Math.round(time * state.fps)) < 1e-4;
+
+function showFrameUI() {
+  const on = !!state.fps;
+  for (const e of document.querySelectorAll('.frame-only')) e.hidden = !on;
+  if (on) {
+    el.fpsInfo.textContent = t('trim.fpsInfo', { fps: fpsLabel(state.fps) }) + (state.vfr ? ` ${t('trim.vfr')}` : '');
+  }
+  setupSnap();
+}
+
+function setupSnap() {
+  const opts = state.fps ? ['frame', '0.1', 'off'] : ['0.1', 'off'];
+  const prev = el.snap.value;
+  el.snap.innerHTML = '';
+  for (const v of opts) {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = t(`trim.snap.${v === '0.1' ? 'tenth' : v}`);
+    el.snap.appendChild(o);
+  }
+  el.snap.value = opts.includes(prev) && !(state.fps && prev === '0.1' && !el.snap.dataset.userSet) ? prev : opts[0];
+}
+el.snap.addEventListener('change', () => { el.snap.dataset.userSet = '1'; });
 
 // ---------------------------------------------------------------------------
 // ffmpeg エンジン（必要になったときに読み込む）
@@ -77,6 +123,14 @@ function loadEngine() {
     throw e;
   }).finally(() => { loading = null; updateExportUI(); });
   return loading;
+}
+
+// ffmpeg は 1 つずつしか動かせないので、解析・波形作成・書き出しを順番に実行する
+let engineQueue = Promise.resolve();
+function withEngine(fn) {
+  const run = engineQueue.then(fn, fn);
+  engineQueue = run.catch(() => {});
+  return run;
 }
 
 // 入力ファイルを /in にマウント（ファイル全体を wasm メモリにコピーしない）
@@ -120,7 +174,8 @@ async function openFile(file) {
   stopPlayback();
   if (state.url) URL.revokeObjectURL(state.url);
   if (state.mounted && ffmpeg?.loaded) { await ffmpeg.unmount('/in').catch(() => {}); }
-  Object.assign(state, { file, url: URL.createObjectURL(file), mounted: false, peaks: null, duration: 0, canPlay: true });
+  Object.assign(state, { file, url: URL.createObjectURL(file), mounted: false, peaks: null, duration: 0, canPlay: true, fps: null, vfr: false });
+  showFrameUI();
   const isVideo = (file.type || '').startsWith('video/') || VIDEO_EXTS.includes(extOf(file.name));
   state.kind = isVideo ? 'video' : 'audio';
   state.media = isVideo ? el.video : el.audio;
@@ -171,6 +226,18 @@ async function openFile(file) {
   fitZoom();
   syncInputs();
   draw();
+  // 動画はフレームレートを調べて、フレーム番号での表示・指定を有効にする
+  if (state.kind === 'video') {
+    const info = await probe().catch(() => null);
+    if (state.file !== file || !info?.fps) return;
+    state.fps = info.fps;
+    state.vfr = info.vfr;
+    // 終了をフレームの境界にそろえる（長さがちょうど N フレームになるように）
+    state.end = Math.min(state.duration, frameTime(Math.floor(state.duration * state.fps + 1e-6)));
+    showFrameUI();
+    syncInputs();
+    draw();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -204,6 +271,9 @@ async function buildPeaks(file) {
     } catch { /* ブラウザが読めない形式 → ffmpeg へ */ }
   }
   // ffmpeg で音声だけをモノラル 8kHz の生データにして読み込む
+  return withEngine(() => peaksByFfmpeg());
+}
+async function peaksByFfmpeg() {
   const ff = await loadEngine();
   const inPath = await mountInput(ff);
   const out = '/wave.pcm';
@@ -218,25 +288,45 @@ async function buildPeaks(file) {
   return { peaks: peaksFromSamples([f32], DECODE_RATE), duration: f32.length / DECODE_RATE };
 }
 
-async function probeDuration() {
+// ffmpeg -i の出力から長さとフレームレートを読む
+const probe = () => withEngine(probeNow);
+async function probeNow() {
   const ff = await loadEngine();
   const inPath = await mountInput(ff);
   logCapture = [];
+  let text = '';
   try { await ff.exec(['-hide_banner', ...LOCAL_ONLY, '-i', inPath]); }
-  finally {
-    const text = logCapture.join('\n');
-    logCapture = null;
-    const m = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
-    if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  finally { text = logCapture.join('\n'); logCapture = null; }
+  const info = { duration: 0, fps: null, vfr: false };
+  const m = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (m) info.duration = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  const v = text.split('\n').find((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
+  if (v) {
+    const avg = Number(v.match(/([\d.]+) fps/)?.[1]);
+    const tbr = Number(v.match(/([\d.]+) tbr/)?.[1]);
+    // 公称のフレームレート（tbr）を優先。平均（fps）と大きく違えば可変フレームレートとみなす
+    const raw = tbr > 0 && tbr <= 240 ? tbr : avg;
+    if (raw > 0) {
+      info.fps = normalizeFps(raw);
+      info.vfr = avg > 0 && Math.abs(avg - raw) / raw > 0.01;
+    }
   }
-  return 0;
+  return info;
 }
+const probeDuration = async () => (await probe()).duration;
 
 // ---------------------------------------------------------------------------
 // 選択範囲
 // ---------------------------------------------------------------------------
 const round2 = (v) => Math.round(v * 100) / 100;
-const snapT = (v) => (el.snap.checked ? Math.round(v * 10) / 10 : round2(v));
+// ドラッグ時のそろえ方（フレーム単位 / 0.1 秒単位 / 0.01 秒）
+function snapT(v) {
+  if (el.snap.value === 'frame' && state.fps) return frameTime(Math.round(v * state.fps));
+  if (el.snap.value === '0.1') return Math.round(v * 10) / 10;
+  return round2(v);
+}
+// 数値入力・ボタン操作のときは、フレーム単位モードならフレームにそろえる
+const fit = (v) => (el.snap.value === 'frame' && state.fps ? frameTime(Math.round(v * state.fps)) : v);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 function setRange(start, end, { keep = null } = {}) {
@@ -248,43 +338,90 @@ function setRange(start, end, { keep = null } = {}) {
     else end = Math.min(d, start + MIN_LEN);
     if (end - start < MIN_LEN) start = Math.max(0, end - MIN_LEN);
   }
-  state.start = round2(start);
-  state.end = round2(end);
+  // 誤差だけ丸める（フレームの境界 n/fps を保つため 0.01 秒では丸めない）
+  state.start = Math.round(start * 1e6) / 1e6;
+  state.end = Math.round(end * 1e6) / 1e6;
   syncInputs();
   draw();
 }
 
 function syncInputs() {
   const len = state.end - state.start;
-  if (document.activeElement !== el.startIn) el.startIn.value = state.start.toFixed(2);
-  if (document.activeElement !== el.endIn) el.endIn.value = state.end.toFixed(2);
-  if (document.activeElement !== el.lenIn) el.lenIn.value = len.toFixed(2);
-  el.startIn.max = el.endIn.max = el.lenIn.max = state.duration.toFixed(2);
+  const d = state.fps ? 3 : 2;   // 動画はフレーム単位が分かるよう 3 桁
+  const put = (input, v) => { if (document.activeElement !== input) input.value = v; };
+  put(el.startIn, state.start.toFixed(d));
+  put(el.endIn, state.end.toFixed(d));
+  put(el.lenIn, len.toFixed(d));
+  el.startIn.max = el.endIn.max = el.lenIn.max = state.duration.toFixed(d);
   el.lenBig.textContent = len.toFixed(2);
+  if (state.fps) {
+    const sf = boundaryFrame(state.start), ef = boundaryFrame(state.end);
+    put(el.startF, sf);
+    put(el.endF, ef);
+    put(el.lenF, ef - sf);
+    el.startF.max = el.endF.max = el.lenF.max = String(Math.floor(state.duration * state.fps + 1e-6));
+    el.lenFramesBig.textContent = String(ef - sf);
+  }
 }
 
 const num = (input) => { const v = parseFloat(input.value); return Number.isFinite(v) ? v : null; };
-el.startIn.addEventListener('change', () => { const v = num(el.startIn); if (v != null) setRange(v, Math.max(state.end, v + MIN_LEN), { keep: 'start' }); else syncInputs(); });
-el.endIn.addEventListener('change', () => { const v = num(el.endIn); if (v != null) setRange(Math.min(state.start, v - MIN_LEN), v, { keep: 'end' }); else syncInputs(); });
+el.startIn.addEventListener('change', () => { let v = num(el.startIn); if (v != null) { v = fit(v); setRange(v, Math.max(state.end, v + MIN_LEN), { keep: 'start' }); } else syncInputs(); });
+el.endIn.addEventListener('change', () => { let v = num(el.endIn); if (v != null) { v = fit(v); setRange(Math.min(state.start, v - MIN_LEN), v, { keep: 'end' }); } else syncInputs(); });
 el.lenIn.addEventListener('change', () => {
-  const v = num(el.lenIn);
+  let v = num(el.lenIn);
   if (v == null || v < MIN_LEN) { syncInputs(); return; }
+  v = Math.max(fit(v), state.fps && el.snap.value === 'frame' ? frameTime(1) : MIN_LEN);
   // 開始はそのまま。終わりが足りなければ開始を前にずらす
   let start = state.start;
   if (start + v > state.duration) start = Math.max(0, state.duration - v);
   setRange(start, start + v, { keep: 'start' });
 });
-for (const input of [el.startIn, el.endIn, el.lenIn]) {
+// フレーム番号での指定（終了は「そのフレームの手前まで」、長さ＝終了−開始）
+const int = (input) => { const v = parseInt(input.value, 10); return Number.isFinite(v) ? v : null; };
+const maxFrame = () => Math.floor(state.duration * state.fps + 1e-6);
+function setFrames(sf, ef, keep) {
+  const mf = maxFrame();
+  sf = clamp(sf, 0, mf - 1);
+  ef = clamp(ef, 1, mf);
+  if (ef <= sf) { if (keep === 'end') sf = ef - 1; else ef = sf + 1; }
+  if (ef > mf) { ef = mf; sf = Math.min(sf, ef - 1); }
+  setRange(frameTime(sf), frameTime(ef), { keep });
+}
+el.startF.addEventListener('change', () => { const v = int(el.startF); if (v == null) return syncInputs(); setFrames(v, Math.max(boundaryFrame(state.end), v + 1), 'start'); });
+el.endF.addEventListener('change', () => { const v = int(el.endF); if (v == null) return syncInputs(); setFrames(Math.min(boundaryFrame(state.start), v - 1), v, 'end'); });
+el.lenF.addEventListener('change', () => {
+  const n = int(el.lenF);
+  if (n == null || n < 1) return syncInputs();
+  let sf = boundaryFrame(state.start);
+  if (sf + n > maxFrame()) sf = Math.max(0, maxFrame() - n);
+  setFrames(sf, sf + n, 'start');
+});
+for (const b of document.querySelectorAll('[data-fnudge]')) {
+  b.addEventListener('click', () => {
+    if (!state.fps) return;
+    const d = Number(b.dataset.d);
+    const sf = boundaryFrame(state.start), ef = boundaryFrame(state.end);
+    if (b.dataset.fnudge === 'start') setFrames(sf + d, ef, 'start');
+    else if (b.dataset.fnudge === 'end') setFrames(sf, ef + d, 'end');
+    else {
+      const n = Math.max(1, ef - sf + d);
+      const s2 = sf + n > maxFrame() ? Math.max(0, maxFrame() - n) : sf;
+      setFrames(s2, s2 + n, 'start');
+    }
+  });
+}
+
+for (const input of [el.startIn, el.endIn, el.lenIn, el.startF, el.endF, el.lenF]) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
   input.addEventListener('blur', syncInputs);
 }
 for (const b of document.querySelectorAll('[data-nudge]')) {
   b.addEventListener('click', () => {
     const d = Number(b.dataset.d);
-    if (b.dataset.nudge === 'start') setRange(state.start + d, state.end, { keep: 'start' });
-    else if (b.dataset.nudge === 'end') setRange(state.start, state.end + d, { keep: 'end' });
+    if (b.dataset.nudge === 'start') setRange(fit(state.start + d), state.end, { keep: 'start' });
+    else if (b.dataset.nudge === 'end') setRange(state.start, fit(state.end + d), { keep: 'end' });
     else {
-      const len = Math.max(MIN_LEN, state.end - state.start + d);
+      const len = Math.max(MIN_LEN, fit(state.end - state.start + d));
       let start = state.start;
       if (start + len > state.duration) start = Math.max(0, state.duration - len);
       setRange(start, start + len, { keep: 'start' });
@@ -292,8 +429,10 @@ for (const b of document.querySelectorAll('[data-nudge]')) {
   });
 }
 const playhead = () => (state.media && state.canPlay ? state.media.currentTime : state.cursor || 0);
-el.setStart.addEventListener('click', () => setRange(playhead(), Math.max(state.end, playhead() + MIN_LEN), { keep: 'start' }));
-el.setEnd.addEventListener('click', () => setRange(Math.min(state.start, playhead() - MIN_LEN), playhead(), { keep: 'end' }));
+// フレーム単位モードでは、いま表示されているフレームの先頭を境界にする
+const playheadBoundary = () => (el.snap.value === 'frame' && state.fps ? frameTime(shownFrame(playhead())) : playhead());
+el.setStart.addEventListener('click', () => { const p = playheadBoundary(); setRange(p, Math.max(state.end, p + MIN_LEN), { keep: 'start' }); });
+el.setEnd.addEventListener('click', () => { const p = playheadBoundary(); setRange(Math.min(state.start, p - MIN_LEN), p, { keep: 'end' }); });
 
 // ---------------------------------------------------------------------------
 // 再生
@@ -354,7 +493,8 @@ function tick() {
     followPlayhead();
     draw();
   }
-  el.posOut.textContent = fmtTime(playhead());
+  el.posOut.textContent = fmtTime(playhead(), state.fps ? 3 : 2);
+  if (state.fps) el.posFrame.textContent = String(shownFrame(playhead()));
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
@@ -481,6 +621,19 @@ function render() {
     ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
   }
 
+  // フレームの区切り線（十分に拡大したときだけ）
+  if (state.fps && pps / state.fps >= 6) {
+    ctx.strokeStyle = colors.line;
+    ctx.globalAlpha = 0.7;
+    ctx.beginPath();
+    for (let f = Math.floor(t0 * state.fps); f <= (t0 + w / pps) * state.fps; f++) {
+      const x = Math.round(xOf(frameTime(f))) + 0.5;
+      ctx.moveTo(x, waveTop); ctx.lineTo(x, waveTop + waveH);
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
+
   // 目盛り
   ctx.fillStyle = colors.panel;
   ctx.fillRect(0, 0, w, RULER_H);
@@ -590,6 +743,12 @@ document.addEventListener('keydown', (e) => {
     const d = (e.shiftKey ? 1 : 0.1) * (k === 'ArrowLeft' ? -1 : 1);
     seek(round2(playhead() + d));
     followPlayhead();
+  } else if ((k === ',' || k === '.') && state.fps) {
+    // 1 フレームずつ移動（表示が確実にそのフレームになるよう、フレームの少し内側に合わせる）
+    e.preventDefault();
+    const f = clamp(shownFrame(playhead()) + (k === ',' ? -1 : 1), 0, maxFrame() - 1);
+    seek(frameTime(f) + 0.25 / state.fps);
+    followPlayhead();
   } else if (k === 'i' || k === 'I') el.setStart.click();
   else if (k === 'o' || k === 'O') el.setEnd.click();
   else if (k === 'p' || k === 'P') playSelection();
@@ -634,12 +793,26 @@ el.exportBtn.addEventListener('click', async () => {
   stopPlayback();
   exporting = true;
   updateExportUI();
-  const start = state.start, len = round2(state.end - state.start);
+  const start = state.start, len = state.end - state.start;
+  // フレームの境界どうしで選んでいれば、フレーム数も固定して書き出す
+  const frames = state.fps && isAligned(state.start) && isAligned(state.end) ? boundaryFrame(state.end) - boundaryFrame(state.start) : null;
+  let lastFrame = null;
   const fmt = el.fmt.value;
   const status = (key, vars) => { el.exportStatus.textContent = t(key, vars); };
   status('trim.preparing');
   const t0 = performance.now();
   try {
+    await withEngine(() => exportNow());
+  } catch (e) {
+    if (!cancelled) el.exportStatus.textContent = t('trim.failed', { msg: e?.message || e });
+  } finally {
+    onLogLine = null;
+    exporting = false;
+    cancelled = false;
+    updateExportUI();
+  }
+
+  async function exportNow() {
     const ff = await loadEngine();
     const inPath = await mountInput(ff);
     const out = `/trim.${fmt}`;
@@ -656,10 +829,13 @@ el.exportBtn.addEventListener('click', async () => {
     } else if (fmt === 'mp3') codec = ['-vn', '-c:a', 'libmp3lame', '-b:a', el.abr.value];
     else codec = ['-vn', '-c:a', 'pcm_s16le'];
     // -ss を入力の前に置き、再エンコードするので指定位置ぴったりから切り出せる
-    const args = ['-hide_banner', '-y', '-ss', start.toFixed(3), ...LOCAL_ONLY, '-i', inPath, '-t', len.toFixed(3),
+    if (fmt === 'mp4' && frames) codec.push('-frames:v', String(frames));
+    const args = ['-hide_banner', '-y', '-ss', start.toFixed(6), ...LOCAL_ONLY, '-i', inPath, '-t', len.toFixed(6),
       ...codec, '-threads', '1', ...LOCAL_ONLY, out];
     appendLog(`\n=== trim ${start.toFixed(2)}s + ${len.toFixed(2)}s → ${fmt}\n$ ffmpeg ${args.join(' ')}`);
     onLogLine = (line) => {
+      const fm = line.match(/frame=\s*(\d+)/);
+      if (fm) lastFrame = Number(fm[1]);
       const m = line.match(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
       if (!m) return;
       const done = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
@@ -677,16 +853,9 @@ el.exportBtn.addEventListener('click', async () => {
     const name = `${baseName(state.file.name)}_${start.toFixed(1)}-${(start + len).toFixed(1)}s.${fmt}`;
     // 書き出したファイルの実際の長さを確認して表示
     const actual = await mediaDuration(lastResultUrl, fmt === 'mp4' ? 'video' : 'audio');
-    showResult(name, blob.size, actual, ((performance.now() - t0) / 1000).toFixed(1));
+    showResult(name, blob.size, actual, ((performance.now() - t0) / 1000).toFixed(1), fmt === 'mp4' ? lastFrame : null);
     const a = document.createElement('a');
     a.href = lastResultUrl; a.download = name; a.click();
-  } catch (e) {
-    if (!cancelled) el.exportStatus.textContent = t('trim.failed', { msg: e?.message || e });
-  } finally {
-    onLogLine = null;
-    exporting = false;
-    cancelled = false;
-    updateExportUI();
   }
 });
 
@@ -713,10 +882,12 @@ function mediaDuration(url, kind) {
   });
 }
 
-function showResult(name, size, actual, sec) {
+function showResult(name, size, actual, sec, frames) {
   el.exportStatus.innerHTML = '';
   const msg = document.createElement('span');
-  msg.textContent = t('trim.done', { size: fmtSize(size), sec }) + (actual ? ` ・ ${t('trim.actual', { len: actual.toFixed(2) })}` : '');
+  msg.textContent = t('trim.done', { size: fmtSize(size), sec })
+    + (actual ? ` ・ ${t('trim.actual', { len: actual.toFixed(state.fps ? 3 : 2) })}` : '')
+    + (frames ? `（${t('trim.actualFrames', { n: frames })}）` : '');
   const a = document.createElement('a');
   a.className = 'dl-link';
   a.href = lastResultUrl;
@@ -747,7 +918,7 @@ function refreshLanguage() {
   applyStatic();
   document.title = `${t('trim.title')} — ${t('app.name')}`;
   el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
-  if (state.file) setupFormats();
+  if (state.file) { setupFormats(); showFrameUI(); }
   updatePlayButtons();
   updateExportUI();
 }
@@ -757,5 +928,6 @@ $('langBtn').addEventListener('click', () => {
   store.set('lang', getLang());
   refreshLanguage();
 });
+setupSnap();
 refreshLanguage();
 setEngine('idle', 'trim.engineIdle', 0);
