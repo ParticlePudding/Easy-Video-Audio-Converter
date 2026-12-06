@@ -16,6 +16,7 @@ const DICT = {
 
     // エンジン
     'engine.loading': 'エンジンを読み込み中…',
+    'engine.idle': 'ファイルを選ぶとエンジン（約31MB）を読み込みます',
     'engine.loadingBytes': 'エンジンを読み込み中… {got} / {total} MB',
     'engine.ready': 'エンジン準備完了',
     'engine.error': '読み込みに失敗しました: {msg}',
@@ -24,6 +25,7 @@ const DICT = {
     // 手順
     'step1': 'ファイルを選ぶ',
     'drop.main': 'ここにドロップ、またはクリックして選択',
+    'drop.mainTouch': 'タップしてファイルを選択',
     'drop.sub': '複数ファイル可・動画 / 音声 / 画像',
     'step2': '変換先',
     'tab.quick': 'よく使う',
@@ -41,7 +43,7 @@ const DICT = {
     'opt.start': '開始位置',
     'opt.start.ph': '例 0:12 / 12.5',
     'opt.end': '終了位置',
-    'opt.end.ph': '例 1:30（空欄=最後まで）',
+    'opt.end.ph': '空欄＝最後まで',
     'opt.width': '横幅（px）',
     'opt.width.ph': '元のまま',
     'opt.crf': '画質',
@@ -199,6 +201,7 @@ const DICT = {
     'lang.switchTitle': '日本語に切り替え',
 
     'engine.loading': 'Loading engine…',
+    'engine.idle': 'The engine (about 31 MB) loads when you choose a file',
     'engine.loadingBytes': 'Loading engine… {got} / {total} MB',
     'engine.ready': 'Engine ready',
     'engine.error': 'Failed to load: {msg}',
@@ -206,6 +209,7 @@ const DICT = {
 
     'step1': 'Choose files',
     'drop.main': 'Drop files here, or click to choose',
+    'drop.mainTouch': 'Tap to choose files',
     'drop.sub': 'Multiple files OK · video / audio / image',
     'step2': 'Convert to',
     'tab.quick': 'Common tasks',
@@ -222,7 +226,7 @@ const DICT = {
     'opt.start': 'Start',
     'opt.start.ph': 'e.g. 0:12 / 12.5',
     'opt.end': 'End',
-    'opt.end.ph': 'e.g. 1:30 (blank = end)',
+    'opt.end.ph': 'blank = to the end',
     'opt.width': 'Width (px)',
     'opt.width.ph': 'Original',
     'opt.crf': 'Quality',

@@ -55,7 +55,8 @@ button.lang { padding: 5px 12px; font-size: .8rem; border-radius: 999px; }
 .engine[data-state="error"] .dot { background: var(--err); }
 .engine-bar { grid-column: 1 / -1; height: 4px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .engine-bar > div { height: 100%; width: 0; background: var(--accent); transition: width .2s; }
-.engine[data-state="ready"] .engine-bar { display: none; }
+.engine[data-state="ready"] .engine-bar, .engine[data-state="idle"] .engine-bar { display: none; }
+.engine[data-state="idle"] .dot { background: var(--line); }
 
 .layout {
   max-width: 1180px; margin: 0 auto; padding: 12px 20px 24px;
@@ -212,3 +213,43 @@ p.field.hint { margin: 0; }
   background: var(--bg); border-radius: 8px; padding: 8px; white-space: pre-wrap; word-break: break-all;
 }
 .job-head .job-name { flex: 1; }
+
+/* ---- スマホ・タブレット ---- */
+.tab { white-space: nowrap; }
+@media (max-width: 880px) {
+  .top { padding-top: 18px; }
+  h1 { font-size: 1.35rem; }
+  .layout { padding: 8px 12px 20px; gap: 14px; }
+  .panel { padding: 16px; }
+  .tabs { gap: 0; }
+  .tab { flex: 1; padding: 10px 4px; font-size: .88rem; }
+  /* 変換ボタンを画面下に固定（オプションが長くても押しやすく） */
+  .actions {
+    position: sticky; bottom: 0; z-index: 5; margin: 16px -16px -16px; padding: 12px 16px;
+    background: var(--panel); border-top: 1px solid var(--line); border-radius: 0 0 var(--radius) var(--radius);
+  }
+  .actions button { flex: 1; }
+  .actions #clearBtn { flex: 0 0 auto; }
+}
+@media (max-width: 560px) {
+  .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .card { flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; }
+  .card-icon { font-size: 22px; }
+  .card-body b { font-size: .9rem; }
+  .card-body small { font-size: .72rem; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .drop { padding: 22px 12px; }
+  .job-head { flex-wrap: wrap; }
+  .job-head .job-name { flex-basis: 100%; }
+  .job-head .job-meta { margin-left: 0; }
+}
+@media (pointer: coarse) {
+  summary { padding: 8px 0; }
+  .chip { padding: 8px 14px; }
+  .job-actions a, .job-actions button { padding: 8px 12px; }
+  .job-head .info-btn { padding: 6px 12px; }
+  .parts li { padding: 10px 2px; }
+  .my-apply { padding: 12px; }
+  .my-del { min-width: 44px; }
+  input[type="text"], input[type="number"], select { font-size: 16px; }   /* iOS の自動ズームを防ぐ */
+}

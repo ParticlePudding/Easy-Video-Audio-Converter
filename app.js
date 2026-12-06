@@ -649,6 +649,7 @@ let running = false;
 let cancelled = false;
 
 function addFiles(fileList) {
+  if (fileList.length && !ffmpeg && !loading) loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
   for (const file of fileList) {
     const job = { id: ++jobSeq, file, state: 'pending', li: null, url: null };
     renderJob(job);
@@ -1271,6 +1272,11 @@ el.cancel.addEventListener('click', () => {
 // ---------------------------------------------------------------------------
 // 起動
 // ---------------------------------------------------------------------------
+// タッチ操作の端末（スマホ・タブレット）向けの調整
+const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
+const LAZY_ENGINE = IS_TOUCH || navigator.connection?.saveData === true;
+if (IS_TOUCH) document.querySelector('.drop-main').dataset.i18n = 'drop.mainTouch';
+
 // 言語：保存値 → ブラウザの設定 の順に決める
 setLang(detectLang(store.get('lang', null)));
 applyStatic();
@@ -1318,4 +1324,6 @@ updateSelectionUI();
 showTab(['quick', 'format', 'my'].includes(saved?.tab) ? saved.tab : 'quick');
 el.crfOut.textContent = FIELDS.crf.value;
 updateRunButton();
-loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
+// スマホ（タッチ操作）や通信量節約モードでは、約31MBのエンジンをファイル選択まで読み込まない
+if (LAZY_ENGINE) setEngine('idle', 'engine.idle', 0);
+else loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
