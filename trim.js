@@ -10,7 +10,7 @@ const el = {
   drop: $('drop'), fileInput: $('fileInput'), editor: $('editor'),
   fileName: $('fileName'), fileMeta: $('fileMeta'), openOther: $('openOther'),
   video: $('video'), audio: $('audio'), noPlay: $('noPlay'), lenBig: $('lenBig'),
-  playSel: $('playSel'), playAll: $('playAll'), loop: $('loop'), posOut: $('posOut'),
+  playSel: $('playSel'), playAll: $('playAll'), loop: $('loop'), posOut: $('posOut'), stagePos: $('stagePos'),
   zoom: $('zoom'), zoomIn: $('zoomIn'), zoomOut: $('zoomOut'), zoomFit: $('zoomFit'),
   tl: $('tl'), tlInner: $('tlInner'), canvas: $('wave'), waveNote: $('waveNote'),
   startIn: $('startIn'), endIn: $('endIn'), lenIn: $('lenIn'), setStart: $('setStart'), setEnd: $('setEnd'), snap: $('snap'),
@@ -416,10 +416,25 @@ function setRange(start, end, { keep = null } = {}) {
     if (end - start < minLen()) start = Math.max(0, end - minLen());
   }
   // 誤差だけ丸める（フレームの境界 n/fps を保つため 0.01 秒では丸めない）
+  const prevStart = state.start, prevEnd = state.end;
   state.start = Math.round(start * 1e6) / 1e6;
   state.end = Math.round(end * 1e6) / 1e6;
   syncInputs();
+  // 動かした端のフレームをプレビューに出す（終了が動いたときは、範囲に入る最後のフレーム）
+  if (state.start !== prevStart && state.end === prevEnd) showEdge('start');
+  else if (state.end !== prevEnd) showEdge(state.start !== prevStart && keep !== 'end' ? 'start' : 'end');
   draw();
+}
+
+function showEdge(which) {
+  const m = state.media;
+  if (!m || !state.canPlay || !m.paused || exporting) return;
+  // フレームの途中（1/4 フレーム先）を指すと、ブラウザがそのフレームを確実に表示する
+  const q = state.fps ? 0.25 / state.fps : 0;
+  const t = which === 'start' ? state.start + q
+    : state.fps ? frameTime(Math.max(boundaryFrame(state.start), boundaryFrame(state.end) - 1)) + q
+    : Math.max(state.start, state.end - 0.01);
+  seek(t);
 }
 
 function syncInputs() {
@@ -574,6 +589,8 @@ function tick() {
   }
   el.posOut.textContent = fmtTime(playhead(), state.fps ? 3 : 2);
   if (state.fps) el.posFrame.textContent = String(shownFrame(playhead()));
+  // プレビューの上にも現在位置を重ねる（スマホで再生行が画面外にあっても分かるように）
+  el.stagePos.textContent = state.fps ? `${el.posOut.textContent} ・ f${el.posFrame.textContent}` : el.posOut.textContent;
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
