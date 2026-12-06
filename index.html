@@ -86,6 +86,29 @@
           <label class="field" data-for="scale"><span data-i18n="opt.width">横幅（px）</span>
             <input id="optWidth" type="number" min="16" step="2">
           </label>
+          <label class="field" data-for="long"><span data-i18n="opt.long">解像度（長辺）</span>
+            <select id="optLongEdge">
+              <option value="" data-i18n="long.orig">元のまま</option>
+              <option value="auto" data-i18n="long.auto">自動（サイズに合わせる）</option>
+              <option value="3840" data-i18n="long.3840">3840px（4K）</option>
+              <option value="2560">2560px</option>
+              <option value="1920" data-i18n="long.1920">1920px（フルHD）</option>
+              <option value="1280" data-i18n="long.1280">1280px（HD）</option>
+              <option value="960">960px</option>
+              <option value="854" data-i18n="long.854">854px（480p）</option>
+              <option value="640">640px</option>
+            </select>
+            <span class="hint" data-i18n="opt.long.hint">縦長の動画では高さ。元より大きくはしません</span>
+          </label>
+          <label class="field" data-for="vfps"><span data-i18n="opt.vfps">フレームレート</span>
+            <select id="optVfps">
+              <option value="" data-i18n="vfps.orig">元のまま</option>
+              <option value="60">60 fps</option>
+              <option value="30">30 fps</option>
+              <option value="24">24 fps</option>
+              <option value="15">15 fps</option>
+            </select>
+          </label>
           <label class="field" data-for="crf"><span><span data-i18n="opt.crf">画質</span> <output id="crfOut"></output></span>
             <input id="optCrf" type="range" min="18" max="36" value="23">
             <span class="hint" data-i18n="opt.crf.hint">左ほど高画質・大きいファイル</span>
@@ -93,10 +116,15 @@
           <label class="field" data-for="fps"><span data-i18n="opt.fps">フレームレート</span>
             <input id="optFps" type="number" min="1" max="60" value="12">
           </label>
+          <label class="field" data-for="imgq"><span data-i18n="opt.imgq">画像の品質（1〜100）</span>
+            <input id="optImgQ" type="number" min="1" max="100" step="1" value="80">
+            <span class="hint" data-i18n="opt.imgq.hint">大きいほど高画質・大きいファイル</span>
+          </label>
           <label class="field" data-for="abr"><span data-i18n="opt.abr">音声ビットレート</span>
             <select id="optAbr">
               <option value="96k">96 kbps</option>
               <option value="128k">128 kbps</option>
+              <option value="160k">160 kbps</option>
               <option value="192k" selected>192 kbps</option>
               <option value="256k">256 kbps</option>
               <option value="320k">320 kbps</option>

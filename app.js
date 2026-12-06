@@ -25,45 +25,55 @@ const audio = (o, codec = 'aac') => (o.mute ? ['-an'] : ['-c:a', codec, '-b:a', 
 // x264（yuv420p）は縦横が偶数でないと書き出せないので、奇数なら 1px 削る
 const EVEN = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
 const x264 = (crf) => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p'];
+// よく使う動画プリセットの解像度・フレームレート（未指定なら元のまま。偶数サイズ化は必ず入れる）
+const LONG_EDGES = ['3840', '2560', '1920', '1280', '960', '854', '640'];
+const VFPS_VALUES = ['60', '30', '24', '15'];
+const videoFilters = (o) => [...(o.vfps ? [`fps=${o.vfps}`] : []), o.longEdge ? fitBox(o.longEdge) : EVEN];
 
 // --- よく使う（一般向け） ---------------------------------------------------
 const QUICK = [
   {
     id: 'q-mp4', icon: '🎬', label: '@q-mp4.label', desc: '@q-mp4.desc',
-    ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
-    args: () => ['-vf', EVEN, ...x264(23), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'],
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
+    defaults: { longEdge: '', vfps: '', crf: '23', abr: '160k', mute: false },
+    args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
     id: 'q-light', icon: '🪶', label: '@q-light.label', desc: '@q-light.desc',
-    ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
-    args: () => ['-vf', fitBox(1280), ...x264(28), '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart'],
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
+    defaults: { longEdge: '1280', vfps: '', crf: '28', abr: '96k', mute: false },
+    args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
     id: 'q-size', icon: '📦', label: '@q-size.label', desc: '@q-size.desc',
-    ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'target'], needsDuration: true,
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'target', 'long', 'vfps', 'mute'], needsDuration: true,
+    defaults: { target: '10', longEdge: 'auto', vfps: '', mute: false },
     args: (o, info) => {
       const sec = info.duration;
       const totalK = (o.target * 8 * 1024 * 1024 * 0.92) / sec / 1000;   // 8% はコンテナ等の余裕
-      const aK = totalK < 300 ? 48 : 96;
+      const aK = o.mute ? 0 : totalK < 300 ? 48 : 96;
       const vK = Math.min(8000, Math.floor(totalK - aK));
       if (vK < 40) throw new LocalizedError('err.tooLong', { target: o.target, sec: Math.ceil(sec) });
-      const box = vK < 300 ? 640 : vK < 700 ? 854 : vK < 1800 ? 1280 : 1920;
+      // 解像度「自動」はビットレートに見合う大きさにする
+      const longEdge = o.longEdge === 'auto' ? String(vK < 300 ? 640 : vK < 700 ? 854 : vK < 1800 ? 1280 : 1920) : o.longEdge;
       return [
-        '-vf', fitBox(box),
+        '-vf', videoFilters({ ...o, longEdge }).join(','),
         '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${vK}k`, '-maxrate', `${vK}k`, '-bufsize', `${vK * 2}k`,
-        '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', `${aK}k`, '-movflags', '+faststart',
+        '-pix_fmt', 'yuv420p', ...(o.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', `${aK}k`]), '-movflags', '+faststart',
       ];
     },
   },
   {
     id: 'q-sns', icon: '📱', label: '@q-sns.label', desc: '@q-sns.desc',
-    ext: 'mp4', mime: 'video/mp4', opts: ['trim'], defaults: { stripMeta: true },
-    args: () => ['-vf', `${fitBox(1920)},fps=30`, ...x264(23), '-profile:v', 'high', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart'],
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
+    defaults: { longEdge: '1920', vfps: '30', crf: '23', abr: '128k', mute: false, stripMeta: true },
+    args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), '-profile:v', 'high',
+      ...(o.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', o.abr, '-ar', '44100']), '-movflags', '+faststart'],
   },
   {
     id: 'q-mp3', icon: '🎵', label: '@q-mp3.label', desc: '@q-mp3.desc',
-    ext: 'mp3', mime: 'audio/mpeg', opts: ['trim'],
-    args: () => ['-vn', '-c:a', 'libmp3lame', '-b:a', '192k'],
+    ext: 'mp3', mime: 'audio/mpeg', opts: ['trim', 'abr'], defaults: { abr: '192k' },
+    args: (o) => ['-vn', '-c:a', 'libmp3lame', '-b:a', o.abr],
   },
   {
     id: 'q-gif', icon: '🎞️', label: '@q-gif.label', desc: '@q-gif.desc',
@@ -72,13 +82,13 @@ const QUICK = [
   },
   {
     id: 'q-still', icon: '🖼️', label: '@q-still.label', desc: '@q-still.desc',
-    ext: 'png', mime: 'image/png', opts: ['trim'],
-    args: () => ['-frames:v', '1'],
+    ext: 'png', mime: 'image/png', opts: ['trim', 'scale'], defaults: { width: '' },
+    args: (o) => [...vf(widthFilter(o)), '-frames:v', '1'],
   },
   {
     id: 'q-webp', icon: '🗜️', label: '@q-webp.label', desc: '@q-webp.desc',
-    ext: 'webp', mime: 'image/webp', opts: ['scale'],
-    args: (o) => [...vf(widthFilter(o)), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '80'],
+    ext: 'webp', mime: 'image/webp', opts: ['scale', 'imgq'], defaults: { width: '', imgQuality: '80' },
+    args: (o) => [...vf(widthFilter(o)), '-frames:v', '1', '-c:v', 'libwebp', '-quality', String(o.imgQuality)],
   },
 ];
 
@@ -89,7 +99,8 @@ const VOLUME_FILTERS = { keep: [], norm: ['loudnorm=I=-16:TP=-1.5:LRA=11'], up: 
 
 const ADJUST = {
   id: 'q-adjust', icon: '🎚️', label: '@q-adjust.label', desc: '@q-adjust.desc',
-  ext: null, mime: '', opts: ['trim', 'adjust'], needsDuration: true,
+  ext: null, mime: '', opts: ['trim', 'adjust', 'crf', 'abr'], needsDuration: true,
+  defaults: { crf: '23', abr: '192k' },
   // 速度を変えると出力の長さが変わるので、範囲（-t）は入力側で切る
   inputTrim: true,
   // 映像があれば MP4、音声だけなら MP3
@@ -103,11 +114,11 @@ const ADJUST = {
     const afs = [...(speed !== 1 ? [`atempo=${speed}`] : []), ...(VOLUME_FILTERS[o.volume] || [])];
     // loudnorm は内部で 192kHz に上げるので、元の周波数（48kHz 以下）に戻す
     const ar = o.volume === 'norm' ? ['-ar', String(Math.min(48000, info.sampleRate || 48000))] : [];
-    const audioOut = (codec) => [...(afs.length ? ['-af', afs.join(',')] : []), ...ar, '-c:a', codec, '-b:a', '192k'];
+    const audioOut = (codec) => [...(afs.length ? ['-af', afs.join(',')] : []), ...ar, '-c:a', codec, '-b:a', o.abr];
     if (info.hasVideo) {
       return [
         '-map', '0:v:0', ...(info.hasAudio ? ['-map', '0:a:0'] : []),
-        '-vf', vfs.join(','), ...x264(23),
+        '-vf', vfs.join(','), ...x264(o.crf),
         ...(info.hasAudio ? audioOut('aac') : ['-an']),
         '-movflags', '+faststart',
       ];
@@ -262,6 +273,7 @@ const FIELDS = {
   abr: $('optAbr'), mute: $('optMute'), target: $('optTarget'), custom: $('optCustom'), customExt: $('optCustomExt'),
   splitBy: $('optSplitBy'), splitTime: $('optSplitTime'), splitCount: $('optSplitCount'), splitExact: $('optSplitExact'),
   rotate: $('optRotate'), speed: $('optSpeed'), volume: $('optVolume'), stripMeta: $('optStripMeta'),
+  longEdge: $('optLongEdge'), vfps: $('optVfps'), imgQuality: $('optImgQ'),
 };
 const FIELD_DEFAULTS = {};
 for (const [k, input] of Object.entries(FIELDS)) {
@@ -406,6 +418,10 @@ function updateSelectionUI() {
     f.hidden = !p.opts.includes(f.dataset.for) || (f.dataset.split && f.dataset.split !== FIELDS.splitBy.value);
   }
   FIELDS.width.placeholder = p.id === 'gif' || p.id === 'q-gif' ? '480' : t('opt.width.ph');
+  // 解像度の「自動」はサイズ指定圧縮のときだけ選べる
+  const autoOpt = FIELDS.longEdge.querySelector('option[value="auto"]');
+  autoOpt.hidden = autoOpt.disabled = p.id !== 'q-size';
+  if (autoOpt.hidden && FIELDS.longEdge.value === 'auto') FIELDS.longEdge.value = '';
   const my = myPresets.find((m) => m.id === selection.my);
   el.selected.textContent = my ? t('selected.my', { name: my.name }) : (p.icon ? tr(p.label) : `${tr(p.label)} (${tr(p.sub)})`);
 }
@@ -428,7 +444,7 @@ function newId() {
 
 const MAX_PRESETS = 200;
 const MAX_IMPORT_BYTES = 1024 * 1024;
-const ABR_VALUES = ['96k', '128k', '192k', '256k', '320k'];
+const ABR_VALUES = ['96k', '128k', '160k', '192k', '256k', '320k'];
 // カスタム引数で出力できる拡張子（実行ファイルや HTML などを作らせない）
 const CUSTOM_EXTS = [
   'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'ts', 'mts', 'm2ts', 'flv', 'ogv', '3gp', 'gif', 'apng',
@@ -459,6 +475,9 @@ function cleanOption(k, v) {
     case 'fps': return intIn(v, 1, 60) ? String(v) : undefined;
     case 'target': return intIn(v, 1, 4096) ? String(v) : undefined;
     case 'abr': return ABR_VALUES.includes(v) ? v : undefined;
+    case 'longEdge': return v === '' || v === 'auto' || LONG_EDGES.includes(String(v)) ? String(v) : undefined;
+    case 'vfps': return v === '' || VFPS_VALUES.includes(String(v)) ? String(v) : undefined;
+    case 'imgQuality': return intIn(v, 1, 100) ? String(v) : undefined;
     case 'customExt': { const s = String(v).toLowerCase().replace(/^\./, ''); return CUSTOM_EXTS.includes(s) ? s : undefined; }
     case 'custom': { const s = String(v).replace(/[ \t\r\n]+/g, ' ').trim(); return s.length <= 1000 && !checkCustomArgs(s) ? s : undefined; }
     default: return undefined;
@@ -836,6 +855,10 @@ function readOptions() {
     speed: SPEED_VALUES.includes(f.speed) ? f.speed : '1',
     volume: own(VOLUME_FILTERS, f.volume) ? f.volume : 'keep',
     stripMeta: f.stripMeta,
+    // 「自動」はサイズ指定圧縮だけのもの。ほかのプリセットでは元のままとして扱う
+    longEdge: f.longEdge === 'auto' ? (selection.preset === 'q-size' ? 'auto' : '') : LONG_EDGES.includes(f.longEdge) ? f.longEdge : '',
+    vfps: VFPS_VALUES.includes(f.vfps) ? f.vfps : '',
+    imgQuality: intIn(f.imgQuality, 1, 100) ? Number(f.imgQuality) : 80,
     // カスタム引数・拡張子は開始時の値で固定する（実行中に欄を書き換えても影響しない）
     custom: f.custom,
     customExt: f.customExt,

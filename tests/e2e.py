@@ -57,6 +57,12 @@ def make_media():
     ff('-f', 'lavfi', '-i', 'sine=frequency=330:duration=9:sample_rate=44100', '-i', cover,
        '-map', '0:a', '-map', '1:v', '-c:a', 'libmp3lame', '-b:a', '128k', '-c:v', 'png', '-disposition:v', 'attached_pic',
        '-id3v2_version', '3', '-metadata', 'title=SECRET-TITLE', m['mp3'])
+    # 縦長の動画（720x1280）と静止画（640x360）
+    m['portrait'] = os.path.join(WORK, 'portrait.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=720x1280:rate=30:duration=2', '-f', 'lavfi', '-i', 'sine=duration=2',
+       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', m['portrait'])
+    m['png'] = os.path.join(WORK, 'pic.png')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360', '-frames:v', '1', m['png'])
     return m
 
 
@@ -206,6 +212,62 @@ async def main():
         log = await page.eval_on_selector('#log', 'e => e.textContent')
         ok('ログの ffmpeg 引数に -map_metadata -1', '-map_metadata -1' in log)
 
+        # --- よく使うプリセットのオプション -------------------------------------
+        await page.click('.tab[data-tab="quick"]')
+        async def vals():
+            return await page.evaluate("[optLongEdge.value, optVfps.value, optCrf.value, optAbr.value]")
+        await page.click('[data-id="q-light"]')
+        ok('動画を軽くする：初期値 長辺1280・元のfps・CRF28・96k', await vals() == ['1280', '', '28', '96k'], await vals())
+        await page.click('[data-id="q-mp4"]')
+        ok('MP4に変換：初期値 元のまま・元のfps・CRF23・160k', await vals() == ['', '', '23', '160k'], await vals())
+        await page.click('[data-id="q-sns"]')
+        ok('SNS投稿用：初期値 長辺1920・30fps・CRF23・128k', await vals() == ['1920', '30', '23', '128k'], await vals())
+        vis = await page.evaluate("['optLongEdge','optVfps','optCrf','optAbr','optMute'].map(id => !document.getElementById(id).closest('.field').hidden)")
+        ok('SNS投稿用で 解像度・fps・画質・音声・音声削除 を表示', all(vis), vis)
+        ok('「自動」はサイズ指定圧縮以外では選べない', await page.evaluate("document.querySelector('#optLongEdge option[value=auto]').hidden"))
+        await page.click('[data-id="q-size"]')
+        ok('サイズ指定圧縮：解像度の初期値は「自動」', await page.evaluate("optLongEdge.value") == 'auto')
+        await page.click('[data-id="q-mp3"]')
+        ok('音声を取り出す：初期値 192k', await page.evaluate("optAbr.value") == '192k')
+        await page.click('[data-id="q-webp"]')
+        ok('画像を軽くする：初期値 品質80', await page.evaluate("optImgQ.value") == '80')
+
+        out, st = await convert(page, media['odd'], 'q-mp4', {'#optLongEdge': '640', '#optVfps': '15', '#optEnd': '2', '#optStart': ''})
+        info = probe(out) if out else None
+        v = streams(info, 'video')[0] if info else {}
+        ok('MP4に変換：長辺640・15fps', out and (v.get('width'), v.get('height'), v.get('r_frame_rate')) == (640, 360, '15/1'),
+           (v.get('width'), v.get('height'), v.get('r_frame_rate'), st))
+        out, st = await convert(page, media['portrait'], 'q-light', {'#optLongEdge': '640'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('動画を軽くする：縦長は高さが長辺（720x1280 → 360x640）', out and (v.get('width'), v.get('height')) == (360, 640), (v.get('width'), v.get('height'), st))
+        out, st = await convert(page, media['portrait'], 'q-light', {})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('動画を軽くする：初期値（長辺1280）では 720x1280 のまま', out and (v.get('width'), v.get('height')) == (720, 1280), (v.get('width'), v.get('height'), st))
+        out, st = await convert(page, media['odd'], 'q-sns', {'#optEnd': '2', '#optAbr': '96k'})
+        info = probe(out) if out else None
+        v = streams(info, 'video')[0] if info else {}
+        a = streams(info, 'audio')[0] if info else {}
+        ok('SNS投稿用：拡大しない（641x361 → 640x360）・30fps・音声 96k に変更', out and (v.get('width'), v.get('height'), v.get('r_frame_rate')) == (640, 360, '30/1')
+           and abs(int(a.get('bit_rate', 0)) - 96000) < 15000, (v.get('width'), v.get('r_frame_rate'), a.get('bit_rate'), st))
+        out, st = await convert(page, media['odd'], 'q-size', {'#optLongEdge': '', '#optMute': True, '#optTarget': '5', '#optEnd': '3'})
+        info = probe(out) if out else None
+        v = streams(info, 'video')[0] if info else {}
+        ok('サイズ指定圧縮：解像度「元のまま」・音声削除', out and (v.get('width'), v.get('height')) == (640, 360) and not streams(info, 'audio'), (v.get('width'), st))
+        out, st = await convert(page, media['odd'], 'q-mp3', {'#optAbr': '128k', '#optEnd': ''})
+        br = int(probe(out)['format']['bit_rate']) if out else 0
+        ok('音声を取り出す：128k', out and abs(br - 128000) < 10000, br)
+        out, st = await convert(page, media['odd'], 'q-still', {'#optWidth': '320', '#optStart': '1'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('静止画を切り出す：横幅 320', out and (v.get('width'), v.get('height')) == (320, 180), (v.get('width'), v.get('height'), st))
+        lo, _ = await convert(page, media['png'], 'q-webp', {'#optImgQ': '20', '#optWidth': ''})
+        hi, _ = await convert(page, media['png'], 'q-webp', {'#optImgQ': '95'})
+        ok('画像を軽くする：品質 20 のほうが 95 より小さい', lo and hi and os.path.getsize(lo) < os.path.getsize(hi), (lo and os.path.getsize(lo), hi and os.path.getsize(hi)))
+        out, st = await convert(page, media['odd'], 'q-adjust', {'#optCrf': '30', '#optAbr': '96k', '#optStart': '', '#optEnd': '2', '#optRotate': 'none', '#optSpeed': '1', '#optVolume': 'keep'})
+        a = streams(probe(out), 'audio')[0] if out else {}
+        ok('動画・音声を調整する：音声 96k を反映', out and abs(int(a.get('bit_rate', 0)) - 96000) < 15000, (a.get('bit_rate'), st))
+        log = await page.eval_on_selector('#log', 'e => e.textContent')
+        ok('動画・音声を調整する：CRF 30 を反映', '-crf 30' in log)
+
         # --- 既存プリセットの回帰 ------------------------------------------------
         await page.click('.tab[data-tab="quick"]')
         for pid, ext in (('q-mp4', '.mp4'), ('q-mp3', '.mp3'), ('q-light', '.mp4'), ('q-still', '.png')):
@@ -221,6 +283,8 @@ async def main():
                 {'name': 'bad-values', 'preset': 'q-adjust',
                  'options': {'rotate': 'transpose=1,movie=x', 'speed': '3', 'volume': 'volume=99dB', 'stripMeta': 'yes'}},
                 {'name': 'proto', 'preset': 'q-adjust', 'options': {'rotate': '__proto__', 'speed': 2, 'volume': 'toString'}},
+                {'name': 'ok-quick', 'preset': 'q-size', 'options': {'longEdge': 'auto', 'vfps': '24', 'imgQuality': 75, 'abr': '160k'}},
+                {'name': 'bad-quick', 'preset': 'q-mp4', 'options': {'longEdge': '1234', 'vfps': '29', 'imgQuality': '0', 'abr': '999k'}},
             ],
         }
         path = os.path.join(WORK, 'imp.json')
@@ -234,6 +298,8 @@ async def main():
         ok('インポート：正しい値はそのまま保存', by.get('ok-adjust') == {'rotate': 'hflip', 'speed': '1.25', 'volume': 'norm', 'stripMeta': True}, by.get('ok-adjust'))
         ok('インポート：不正な値は捨てる', by.get('bad-values') == {}, by.get('bad-values'))
         ok('インポート：__proto__ などは捨て、数値 2 は "2" に正規化', by.get('proto') == {'speed': '2'}, by.get('proto'))
+        ok('インポート：解像度・fps・品質・160k の正しい値は保存', by.get('ok-quick') == {'longEdge': 'auto', 'vfps': '24', 'imgQuality': '75', 'abr': '160k'}, by.get('ok-quick'))
+        ok('インポート：解像度・fps・品質・音声の不正な値は捨てる', by.get('bad-quick') == {}, by.get('bad-quick'))
         await page.click('.my-item:has-text("ok-adjust") .my-apply')
         vals = await page.evaluate("[optRotate.value, optSpeed.value, optVolume.value, optStripMeta.checked]")
         ok('マイプリセットを選ぶと値が復元される', vals == ['hflip', '1.25', 'norm', True], vals)
