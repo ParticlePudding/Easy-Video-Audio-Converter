@@ -238,6 +238,7 @@ async function openFile(file) {
   const isVideo = (file.type || '').startsWith('video/') || VIDEO_EXTS.includes(extOf(file.name));
   state.kind = isVideo ? 'video' : 'audio';
   el.editor.classList.toggle('is-audio', !isVideo);
+  armLeaveGuard();
   state.media = isVideo ? el.video : el.audio;
   el.video.hidden = !isVideo;
   el.audio.hidden = true;
@@ -1066,3 +1067,41 @@ $('langBtn').addEventListener('click', () => {
 setupSnap();
 refreshLanguage();
 setEngine('idle', 'trim.engineIdle', 0);
+
+// ---------------------------------------------------------------------------
+// スマホ：プレビューを上に固定するかどうか（画面を広く使いたい人のためにオフにできる）
+// ---------------------------------------------------------------------------
+const stickyBox = $('stickyPreview');
+stickyBox.checked = store.get('trimStickyPreview', true) !== false;
+const applySticky = () => el.editor.classList.toggle('no-sticky', !stickyBox.checked);
+stickyBox.addEventListener('change', () => { store.set('trimStickyPreview', stickyBox.checked); applySticky(); });
+applySticky();
+
+// ---------------------------------------------------------------------------
+// 編集中に「戻る」（スマホの端からのスワイプなど）でページを離れる前に確認する
+// ---------------------------------------------------------------------------
+// 戻る操作で消費される履歴を 1 つ積んでおき、戻られたら確認を出す。
+// やめた場合は積み直し、離れる場合はもう一度戻る。再読み込みやタブを閉じる操作は beforeunload で確認する。
+let guardArmed = false, leaving = false;
+function armLeaveGuard() {
+  if (guardArmed) return;
+  try { history.pushState({ trimGuard: true }, ''); guardArmed = true; } catch {}
+}
+window.addEventListener('popstate', () => {
+  if (!guardArmed || leaving) return;
+  guardArmed = false;
+  if (!state.file || confirm(t('trim.leaveConfirm'))) {
+    leaving = true;
+    history.back();
+    // 前のページが無い（直接開いた）ときは移動しないので、通常の状態に戻す
+    setTimeout(() => { leaving = false; }, 1000);
+  } else {
+    armLeaveGuard();
+  }
+});
+window.addEventListener('beforeunload', (e) => {
+  if (!state.file || leaving) return;
+  e.preventDefault();
+  e.returnValue = '';   // 古いブラウザ用
+});
+
