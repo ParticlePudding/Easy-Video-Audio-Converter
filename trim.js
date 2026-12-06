@@ -2,6 +2,7 @@
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, setLang, getLang, detectLang, applyStatic } from './i18n.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory } from './memory.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -133,6 +134,28 @@ function withEngine(fn) {
   return run;
 }
 
+// エンジンを捨てて、次に使うときに読み込み直す（メモリ不足で落ちたときなど）
+function resetEngine() {
+  try { ffmpeg?.terminate(); } catch {}
+  ffmpeg = null;
+  state.mounted = false;
+  setEngine('idle', 'trim.engineIdle', 0);
+}
+
+// ffmpeg を実行。wasm がメモリ不足で落ちた・ffmpeg がメモリ確保に失敗したときは分かりやすいエラーにする
+class OutOfMemory extends Error {}
+async function execSafe(ff, args) {
+  const mark = logBuf.length;
+  let code;
+  try { code = await ff.exec(args); }
+  catch (e) {
+    if (isOutOfMemory(e?.message, logBuf.slice(mark))) { resetEngine(); throw new OutOfMemory(t('err.oom')); }
+    throw e;
+  }
+  if (code !== 0 && isOutOfMemory(logBuf.slice(Math.max(0, mark - 200)))) throw new OutOfMemory(t('err.oom'));
+  return code;
+}
+
 // 入力ファイルを /in にマウント（ファイル全体を wasm メモリにコピーしない）
 async function mountInput(ff) {
   if (state.mounted) return `/in/${state.file.name}`;
@@ -160,6 +183,25 @@ const VIDEO_EXTS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'avi', 'ts', 'mts
 const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
 const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
 const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+// 端末のメモリに対して大きいファイルなら、失敗するかもしれないことを先に知らせる
+// 1 画面に収めるため、ファイルを開いた後は注意文をファイル名の行に 1 行で出す（全文はマウスを乗せると表示）
+function renderFileWarn() {
+  const w = $('fileWarn');
+  const n = lowMemoryNotice();
+  let text = '';
+  if (state.file && isTooLarge(state.file.size)) text = t('mem.fileWarn', { limit: formatLimit(fileSizeLimit()) });
+  else if (state.file && n) text = t(n.key, n.vars);
+  w.hidden = !text;
+  w.textContent = text;
+  w.title = text;
+}
+function renderMemBanner() {
+  const box = $('memBanner');
+  const n = lowMemoryNotice();
+  box.hidden = !n || !!state.file;
+  if (n) box.textContent = t(n.key, n.vars);
+}
 
 function fmtTime(sec, digits = 2) {
   const neg = sec < 0 ? '-' : '';
@@ -190,6 +232,8 @@ async function openFile(file) {
   el.editor.hidden = false;
   el.fileName.textContent = file.name;
   el.fileMeta.textContent = fmtSize(file.size);
+  renderFileWarn();
+  renderMemBanner();
   el.exportStatus.textContent = '';
   setupFormats();
 
@@ -215,7 +259,7 @@ async function openFile(file) {
   state.duration = mediaDur || wave?.duration || (await probeDuration().catch(() => 0));
   if (!state.peaks) {
     el.waveNote.hidden = false;
-    el.waveNote.textContent = t('trim.noWave');
+    el.waveNote.textContent = wave?.error instanceof OutOfMemory ? t('err.oom') : t('trim.noWave');
   }
   if (!state.duration) {
     el.waveNote.hidden = false;
@@ -278,7 +322,7 @@ async function peaksByFfmpeg() {
   const ff = await loadEngine();
   const inPath = await mountInput(ff);
   const out = '/wave.pcm';
-  const code = await ff.exec(['-hide_banner', '-y', ...LOCAL_ONLY, '-i', inPath, '-vn', '-ac', '1', '-ar', String(DECODE_RATE),
+  const code = await execSafe(ff, ['-hide_banner', '-y', ...LOCAL_ONLY, '-i', inPath, '-vn', '-ac', '1', '-ar', String(DECODE_RATE),
     '-f', 's16le', '-threads', '1', ...LOCAL_ONLY, out]);
   if (code !== 0) throw new Error('no audio');
   const data = await ff.readFile(out);
@@ -857,7 +901,7 @@ el.exportBtn.addEventListener('click', async () => {
       const done = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
       status('trim.progress', { pct: Math.min(100, Math.round((done / len) * 100)) });
     };
-    const code = await ff.exec(args);
+    const code = await execSafe(ff, args);
     onLogLine = null;
     if (code !== 0) throw new Error(t('err.ffmpeg', { code }));
     const data = await ff.readFile(out);
@@ -935,6 +979,8 @@ function refreshLanguage() {
   document.title = `${t('trim.title')} — ${t('app.name')}`;
   el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
   if (state.file) { setupFormats(); showFrameUI(); }
+  renderFileWarn();
+  renderMemBanner();
   updatePlayButtons();
   updateExportUI();
 }

@@ -2,6 +2,7 @@ import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, setLang, getLang, detectLang, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory } from './memory.js';
 
 // '@キー' は表示時に翻訳する
 const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
@@ -560,6 +561,13 @@ function setEngine(state, key, ratio, vars = {}) {
   if (ratio != null) el.engineBar.style.width = `${Math.round(ratio * 100)}%`;
 }
 
+// エンジンを捨てて、次に使うときに読み込み直す（メモリ不足で落ちたときなど）
+function resetEngine() {
+  try { ffmpeg?.terminate(); } catch {}
+  ffmpeg = null;
+  setEngine('idle', 'engine.idle', 0);
+}
+
 function loadEngine() {
   if (ffmpeg?.loaded) return Promise.resolve(ffmpeg);
   if (loading) return loading;
@@ -666,6 +674,14 @@ function renderJob(job) {
   infoBtn.textContent = t('job.info');
   infoBtn.addEventListener('click', () => toggleInfo(job, infoBtn));
   li.querySelector('.job-actions').appendChild(i18nButton('job.remove', () => removeJob(job)));
+  // 端末のメモリに対して大きいファイルは、失敗するかもしれないことを先に知らせる
+  if (isTooLarge(job.file.size)) {
+    const warn = document.createElement('p');
+    warn.className = 'job-warn';
+    li.querySelector('.job-head').after(warn);
+    job.warnEl = warn;
+    renderJobWarn(job);
+  }
   el.queue.appendChild(li);
   job.li = li;
   setJob(job, 'pending', 'job.pending', {}, 0);
@@ -689,6 +705,15 @@ function setJob(job, state, key, vars, ratio, error) {
   job.li.dataset.state = state;
   renderJobStatus(job);
   if (ratio != null) job.li.querySelector('.job-bar > div').style.width = `${Math.round(ratio * 100)}%`;
+}
+function renderJobWarn(job) {
+  if (job.warnEl) job.warnEl.textContent = t('mem.fileWarn', { limit: formatLimit(fileSizeLimit()) });
+}
+function renderMemBanner() {
+  const box = document.getElementById('memBanner');
+  const n = lowMemoryNotice();
+  box.hidden = !n;
+  if (n) box.textContent = t(n.key, n.vars);
 }
 function renderJobStatus(job) {
   const s = job.li.querySelector('.job-status');
@@ -945,7 +970,8 @@ async function toggleInfo(job, btn) {
     renderProbe(result, parseProbe(text), text);
   } catch (e) {
     delete result.dataset.i18n;
-    result.textContent = t('info.failed', { msg: e?.message || e });
+    if (isOutOfMemory(e?.message)) { resetEngine(); result.textContent = t('err.oom'); }
+    else result.textContent = t('info.failed', { msg: e?.message || e });
     box.dataset.loaded = '';   // 次に開いたときに再試行
   }
 }
@@ -1074,7 +1100,16 @@ async function runJob(job, p, o) {
     };
     setJob(job, 'running', 'job.converting', {}, 0);
 
-    const code = await ff.exec(args);
+    const logMark = logBuf.length;
+    let code;
+    try {
+      code = await ff.exec(args);
+    } catch (e) {
+      // wasm がメモリ不足で落ちたら、エンジンは使えないので作り直す（次の変換で自動的に読み込み直す）
+      if (isOutOfMemory(e?.message, logBuf.slice(logMark))) { resetEngine(); throw new LocalizedError('err.oom'); }
+      throw e;
+    }
+    if (code !== 0 && isOutOfMemory(logBuf.slice(Math.max(0, logMark - 200)))) throw new LocalizedError('err.oom');
     currentProgress = null;
     if (cancelled) throw new LocalizedError('job.cancelled');
     if (code !== 0) throw new LocalizedError('err.ffmpeg', { code });
@@ -1252,11 +1287,13 @@ function refreshLanguage() {
   renderFormats();
   renderMy();               // updateSelectionUI も呼ばれる
   el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
-  for (const j of jobs) renderJobStatus(j);
+  for (const j of jobs) { renderJobStatus(j); renderJobWarn(j); }
+  renderMemBanner();
   updateRunButton();
 }
 
 myPresets = sanitizePresets(store.get('mypresets', []));
+renderMemBanner();
 renderQuick();
 renderFormats();
 renderMy();

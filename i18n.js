@@ -175,6 +175,12 @@ const DICT = {
     'err.ext': '出力拡張子に使えるのは次のものだけです: {list}',
     'err.ffmpeg': 'ffmpeg がエラーで終了しました（code {code}）。ログを確認してください',
 
+    // メモリ
+    'mem.banner': '⚠ この端末はメモリが少なめです（約 {gb}GB）。大きなファイルは途中で失敗することがあります。目安：{limit} 以下のファイル',
+    'mem.bannerTouch': '⚠ スマホ・タブレットはメモリが限られるため、大きなファイルは途中で失敗することがあります。目安：{limit} 以下のファイル',
+    'mem.fileWarn': '⚠ 大きいファイルのため、この端末ではメモリ不足で失敗するかもしれません（目安 {limit} 以下）',
+    'err.oom': 'メモリが足りず失敗しました。範囲を短くする・解像度を下げる・ほかのタブを閉じる・パソコンで変換する、などを試してください',
+
     // トリミング
     'nav.toTrim': '✂ トリミング',
     'nav.toConvert': '← 変換ツール',
@@ -408,6 +414,11 @@ const DICT = {
     'err.duration': 'Could not read the video length',
     'err.ext': 'Allowed output extensions: {list}',
     'err.ffmpeg': 'ffmpeg exited with an error (code {code}). See the log for details.',
+
+    'mem.banner': '⚠ This device has limited memory (about {gb} GB). Large files may fail partway through. Recommended: files up to {limit}',
+    'mem.bannerTouch': '⚠ Phones and tablets have limited memory, so large files may fail partway through. Recommended: files up to {limit}',
+    'mem.fileWarn': '⚠ This file is large and may fail on this device due to limited memory (recommended: up to {limit})',
+    'err.oom': 'Ran out of memory. Try a shorter range, a lower resolution, closing other tabs, or converting on a computer.',
 
     'nav.toTrim': '✂ Trim',
     'nav.toConvert': '← Converter',

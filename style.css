@@ -432,3 +432,16 @@ button.primary.small { min-width: 0; padding: 6px 14px; font-size: .85rem; }
 @media (max-width: 899px) {
   .trim-editor, .trim-editor.is-audio { grid-template-rows: auto auto auto 160px auto auto; }
 }
+
+/* ---- メモリ警告 ---- */
+.mem-banner {
+  max-width: 1180px; margin: 0 auto 6px; padding: 8px 14px; border-radius: 10px; font-size: .85rem;
+  background: color-mix(in srgb, #e0a100 16%, var(--panel)); border: 1px solid color-mix(in srgb, #e0a100 45%, var(--line)); color: var(--ink);
+}
+.mem-banner[hidden], .file-warn[hidden] { display: none; }
+body.trim-page .mem-banner { max-width: 1400px; width: calc(100% - 40px); flex: none; margin-bottom: 4px; }
+.job-warn, .file-warn { margin: 0; font-size: .78rem; color: #b07800; }
+@media (prefers-color-scheme: dark) { .job-warn, .file-warn { color: #e8b84a; } }
+.file-warn { white-space: normal; }
+
+.trim-file .file-warn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }

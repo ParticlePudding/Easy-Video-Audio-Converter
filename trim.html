@@ -35,6 +35,8 @@
     </div>
   </header>
 
+  <div id="memBanner" class="mem-banner" role="status" hidden></div>
+
   <main class="trim-main">
     <label id="drop" class="drop trim-drop" tabindex="0">
       <input id="fileInput" type="file" accept="video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
@@ -47,6 +49,7 @@
       <div class="trim-file">
         <b id="fileName"></b><span id="fileMeta" class="muted"></span>
         <span id="fpsInfo" class="muted frame-only" hidden></span>
+        <span id="fileWarn" class="file-warn" hidden></span>
         <button type="button" id="openOther" class="ghost small" data-i18n="trim.openOther">別のファイルを開く</button>
       </div>
 
