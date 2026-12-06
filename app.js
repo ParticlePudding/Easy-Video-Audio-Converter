@@ -2,7 +2,7 @@ import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, setLang, getLang, detectLang, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
-import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory } from './memory.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
 
 // '@キー' は表示時に翻訳する
 const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
@@ -22,6 +22,8 @@ const widthFilter = (o) => (o.width ? [`scale=${o.width}:-2`] : []);
 // 縦横どちらの動画でも長辺を N px 以下に収める（拡大はしない）
 const fitBox = (n) => `scale='min(${n},iw)':'min(${n},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2`;
 const audio = (o, codec = 'aac') => (o.mute ? ['-an'] : ['-c:a', codec, '-b:a', o.abr]);
+// x264（yuv420p）は縦横が偶数でないと書き出せないので、奇数なら 1px 削る
+const EVEN = 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
 const x264 = (crf) => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf), '-pix_fmt', 'yuv420p'];
 
 // --- よく使う（一般向け） ---------------------------------------------------
@@ -29,7 +31,7 @@ const QUICK = [
   {
     id: 'q-mp4', icon: '🎬', label: '@q-mp4.label', desc: '@q-mp4.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
-    args: () => [...x264(23), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'],
+    args: () => ['-vf', EVEN, ...x264(23), '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart'],
   },
   {
     id: 'q-light', icon: '🪶', label: '@q-light.label', desc: '@q-light.desc',
@@ -121,7 +123,7 @@ const SPLIT = {
     if (o.splitExact && info.hasVideo) {
       // 区切り位置にキーフレームを置いて再エンコード → 指定どおりの位置で切れる
       return [
-        '-map', '0:v:0', '-map', '0:a?', ...x264(20),
+        '-map', '0:v:0', '-map', '0:a?', '-vf', EVEN, ...x264(20),
         ...(times.length ? ['-force_key_frames', times.join(',')] : []),
         '-c:a', 'aac', '-b:a', '192k', ...seg, '-segment_format_options', 'movflags=+faststart',
       ];
@@ -134,7 +136,7 @@ const SPLIT = {
 function gifArgs(o) {
   return [
     '-filter_complex',
-    `[0:v]fps=${o.fps},scale=${o.width || 480}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`,
+    `[0:v]fps=${o.fps},scale=${o.width ? o.width : `'min(480,iw)'`}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`,
     '-loop', '0',
   ];
 }
@@ -158,7 +160,7 @@ const FORMATS = [
   {
     id: 'mp4', group: '@group.video', label: 'MP4', sub: 'H.264 / AAC', ext: 'mp4', mime: 'video/mp4',
     opts: ['trim', 'scale', 'crf', 'abr', 'mute'],
-    args: (o) => [...vf(widthFilter(o)), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
+    args: (o) => [...vf(o.width ? widthFilter(o) : [EVEN]), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
     id: 'webm', group: '@group.video', label: 'WebM', sub: 'VP8 / Opus', ext: 'webm', mime: 'video/webm',
@@ -325,7 +327,7 @@ function renderMy() {
     });
     li.querySelector('.my-del').addEventListener('click', () => {
       if (!confirm(t('my.confirmDelete', { name: m.name }))) return;
-      const previous = structuredClone(myPresets);
+      const previous = clone(myPresets);
       myPresets = myPresets.filter((x) => x.id !== m.id);
       if (!persistMyPresets(previous)) return;
       if (selection.my === m.id) selection.my = null;
@@ -378,6 +380,9 @@ for (const input of Object.values(FIELDS)) {
 // ---------------------------------------------------------------------------
 // マイプリセット：保存・エクスポート・インポート
 // ---------------------------------------------------------------------------
+// structuredClone は古い Safari（15.4 未満）に無いので JSON で複製
+const clone = (v) => JSON.parse(JSON.stringify(v));
+
 function newId() {
   return (crypto.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 }
@@ -465,7 +470,7 @@ el.save.addEventListener('click', () => {
     else if (p.opts.includes(k) || (k === 'customExt' && p.id === 'custom')) bad.push(k);
   }
   if (bad.length) { alert(t('my.badValues', { keys: bad.join(', ') })); return; }
-  const previous = structuredClone(myPresets);
+  const previous = clone(myPresets);
   const existing = myPresets.find((m) => m.name === trimmed);
   if (existing) {
     if (!confirm(t('my.confirmOverwrite', { name: trimmed }))) return;
@@ -525,7 +530,7 @@ el.importInput.addEventListener('change', async () => {
       if (!ok) return;
     }
 
-    const previous = structuredClone(myPresets);
+    const previous = clone(myPresets);
     let added = 0, replaced = 0;
     for (const m of incoming) {
       const same = myPresets.find((x) => x.name === m.name);
@@ -566,6 +571,8 @@ function resetEngine() {
   try { ffmpeg?.terminate(); } catch {}
   ffmpeg = null;
   setEngine('idle', 'engine.idle', 0);
+  // PC はすぐ読み込み直す（スマホは次に使うときに読み込む）
+  if (!LAZY_ENGINE || jobs.some((j) => j.state === 'pending')) loadEngine().catch(() => {});
 }
 
 function loadEngine() {
@@ -779,6 +786,9 @@ function readOptions() {
     splitTime: (() => { try { return parseTime(f.splitTime); } catch { return null; } })(),
     splitCount: Math.min(100, Math.max(2, Math.round(Number(f.splitCount)) || 2)),
     splitExact: f.splitExact,
+    // カスタム引数・拡張子は開始時の値で固定する（実行中に欄を書き換えても影響しない）
+    custom: f.custom,
+    customExt: f.customExt,
   };
 }
 
@@ -847,10 +857,10 @@ function checkCustomArgs(str) {
 
 function buildCommand(p, o, inPath, outPath, info) {
   if (p.id === 'custom') {
-    const err = checkCustomArgs(FIELDS.custom.value);
+    const err = checkCustomArgs(o.custom);
     if (err) throw new LocalizedError(err.key, err.vars);
     const args = [];
-    const tokens = splitArgs(FIELDS.custom.value);
+    const tokens = splitArgs(o.custom);
     tokens.forEach((tok, i) => {
       if (tok === '-i') args.push(...LOCAL_ONLY);
       if (i === tokens.length - 1) args.push(...LOCAL_ONLY, '-threads', '1');
@@ -1054,7 +1064,7 @@ async function runJob(job, p, o) {
   const ff = await loadEngine();
   let ext = p.ext;
   if (p.id === 'custom') {
-    ext = cleanOption('customExt', FIELDS.customExt.value.trim());
+    ext = cleanOption('customExt', String(o.customExt).trim());
     if (!ext) throw new LocalizedError('err.ext', { list: CUSTOM_EXTS.join(' ') });
   }
   const mountDir = `/in${job.id}`;
@@ -1077,7 +1087,8 @@ async function runJob(job, p, o) {
       const probe = await probeInfo(ff, inPath);
       const from = o.start || 0;
       const to = o.end != null ? Math.min(o.end, probe.duration) : probe.duration;
-      info.duration = Math.max(0.1, to - from);
+      if (to - from <= 0) throw new LocalizedError('err.startBeyond', { dur: probe.duration.toFixed(1) });
+      info.duration = to - from;
       info.hasVideo = probe.hasVideo;
     }
     if (p.outExt) ext = p.outExt(o, info, job.file.name);
@@ -1106,15 +1117,22 @@ async function runJob(job, p, o) {
       code = await ff.exec(args);
     } catch (e) {
       // wasm がメモリ不足で落ちたら、エンジンは使えないので作り直す（次の変換で自動的に読み込み直す）
-      if (isOutOfMemory(e?.message, logBuf.slice(logMark))) { resetEngine(); throw new LocalizedError('err.oom'); }
+      // exec 自体が例外 → Worker は使えない状態なので作り直す
+      resetEngine();
+      if (isOutOfMemory(e?.message, logBuf.slice(logMark))) throw new LocalizedError('err.oom');
       throw e;
     }
-    if (code !== 0 && isOutOfMemory(logBuf.slice(Math.max(0, logMark - 200)))) throw new LocalizedError('err.oom');
     currentProgress = null;
     if (cancelled) throw new LocalizedError('job.cancelled');
-    if (code !== 0) throw new LocalizedError('err.ffmpeg', { code });
+    const runLog = logBuf.slice(Math.max(0, logMark - 200));
+    if (code !== 0) {
+      const key = ffmpegErrorKey(runLog);
+      throw key ? new LocalizedError(key) : new LocalizedError('err.ffmpeg', { code });
+    }
+    // 開始位置が長さを超えた場合など、成功扱いでも中身が空のことがある
+    if (wroteNothing(runLog)) throw new LocalizedError('err.empty');
     if (p.multi) {
-      await collectParts(ff, job, ext, t0);
+      await collectParts(ff, job, ext, t0, p.id === 'q-split' && o.splitBy === 'count' && !o.splitExact ? o.splitCount : null);
       return;
     }
     const data = await ff.readFile(outPath);
@@ -1140,7 +1158,7 @@ async function runJob(job, p, o) {
 }
 
 // 分割の出力（/out{id}_000.ext …）を読み出して一覧表示する
-async function collectParts(ff, job, ext, t0) {
+async function collectParts(ff, job, ext, t0, requested) {
   const prefix = `out${job.id}_`;
   const names = (await ff.listDir('/')).filter((e) => !e.isDir && e.name.startsWith(prefix)).map((e) => e.name).sort();
   if (!names.length) throw new LocalizedError('err.noParts');
@@ -1159,7 +1177,9 @@ async function collectParts(ff, job, ext, t0) {
   job.outputs = outputs;
   const total = outputs.reduce((s, f) => s + f.blob.size, 0);
   const sec = ((performance.now() - t0) / 1000).toFixed(1);
-  setJob(job, 'done', 'job.parts', { n: outputs.length, size: fmtSize(total), sec }, 1);
+  // 再エンコードなしの分割はキーフレームでしか区切れないため、指定より少なくなることがある
+  if (requested && outputs.length < requested) setJob(job, 'done', 'job.partsFewer', { n: outputs.length, req: requested, size: fmtSize(total), sec }, 1);
+  else setJob(job, 'done', 'job.parts', { n: outputs.length, size: fmtSize(total), sec }, 1);
   showParts(job, total);
 }
 
@@ -1226,6 +1246,8 @@ el.run.addEventListener('click', async () => {
   updateRunButton();
   for (const job of jobs.filter((j) => j.state === 'pending')) {
     if (cancelled) break;
+    // 実行中に「削除」や「一覧をクリア」で消されたものは飛ばす
+    if (!jobs.includes(job) || job.state !== 'pending') continue;
     try {
       await withEngine(() => runJob(job, p, o));
     } catch (e) {
@@ -1237,6 +1259,7 @@ el.run.addEventListener('click', async () => {
         const retry = i18nButton('job.retry', () => {
           retry.remove();
           setJob(job, 'pending', 'job.pending', {}, 0);
+          if (!ffmpeg && !loading) loadEngine().catch(() => {});
           updateRunButton();
         });
         job.li.querySelector('.job-actions').prepend(retry);
@@ -1254,8 +1277,9 @@ el.run.addEventListener('click', async () => {
 });
 
 el.cancel.addEventListener('click', () => {
-  if (!running || !ffmpeg) return;
-  cancelled = true;
+  if (!running) return;
+  cancelled = true;     // エンジンの読み込み直し中でも、残りのジョブは実行しない
+  if (!ffmpeg) return;
   ffmpeg.terminate();   // ワーカーを停止。次回実行時に再ロードされる
   ffmpeg = null;
   setEngine('loading', 'engine.restarting', 1);

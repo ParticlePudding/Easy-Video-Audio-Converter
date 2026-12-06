@@ -2,7 +2,7 @@
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, setLang, getLang, detectLang, applyStatic } from './i18n.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
-import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory } from './memory.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -28,11 +28,16 @@ const store = {
 // ---------------------------------------------------------------------------
 // 状態
 // ---------------------------------------------------------------------------
-const MIN_LEN = 0.05;          // 選択範囲の最短（秒）
+const MIN_LEN_SEC = 0.05;      // 選択範囲の最短（秒）。動画は 1 フレームまで選べるよう minLen() で短くする
 const PEAK_RATE = 200;         // 波形データの細かさ（1 秒あたりの点数）
 const DECODE_RATE = 8000;      // 波形用に音声を間引くサンプリング周波数
 const MAX_DECODE_BYTES = 150 * 1024 * 1024;   // これより大きいファイルはブラウザでなく ffmpeg で波形を作る
-const MAX_PPS = 1500;          // 最大ズーム（1 秒あたりのピクセル数）
+// ブラウザの音声デコードは元のサンプリング周波数で全体を展開するため、長い音声はメモリを大きく使う → ffmpeg に任せる
+const MAX_DECODE_SECONDS = matchMedia('(pointer: coarse)').matches ? 300 : 900;
+const META_TIMEOUT_MS = 8000;  // 再生用の読み込みが止まったときに待ち続けない
+const MAX_PPS_BASE = 1500;     // 最大ズーム（1 秒あたりのピクセル数）
+// 要素の幅にはブラウザの上限（Firefox で約 1,700 万 px）があるので、長いファイルは最大ズームを抑える
+const maxPps = () => Math.min(MAX_PPS_BASE, 15_000_000 / Math.max(1, state.duration));
 
 const state = {
   file: null, url: null, kind: null, media: null, canPlay: true,
@@ -44,6 +49,8 @@ const state = {
   fps: null,          // 動画のフレームレート（不明なら null）
   vfr: false,         // 可変フレームレートらしいとき true
 };
+
+const minLen = () => (state.fps ? Math.min(MIN_LEN_SEC, 1 / state.fps) : MIN_LEN_SEC);
 
 // ---------------------------------------------------------------------------
 // フレーム
@@ -140,6 +147,7 @@ function resetEngine() {
   ffmpeg = null;
   state.mounted = false;
   setEngine('idle', 'trim.engineIdle', 0);
+  if (state.file) loadEngine().catch(() => {});
 }
 
 // ffmpeg を実行。wasm がメモリ不足で落ちた・ffmpeg がメモリ確保に失敗したときは分かりやすいエラーにする
@@ -149,7 +157,9 @@ async function execSafe(ff, args) {
   let code;
   try { code = await ff.exec(args); }
   catch (e) {
-    if (isOutOfMemory(e?.message, logBuf.slice(mark))) { resetEngine(); throw new OutOfMemory(t('err.oom')); }
+    // exec 自体が例外 → Worker は使えない状態なので作り直す
+    resetEngine();
+    if (isOutOfMemory(e?.message, logBuf.slice(mark))) throw new OutOfMemory(t('err.oom'));
     throw e;
   }
   if (code !== 0 && isOutOfMemory(logBuf.slice(Math.max(0, mark - 200)))) throw new OutOfMemory(t('err.oom'));
@@ -213,9 +223,12 @@ function fmtTime(sec, digits = 2) {
 
 async function openFile(file) {
   if (!file) return;
+  // 書き出し中は別のファイルを開かない（範囲やファイル名の取り違えを防ぐ）
+  if (exporting) { setStatus('trim.busy'); return; }
   stopPlayback();
   if (state.url) URL.revokeObjectURL(state.url);
-  if (state.mounted && ffmpeg?.loaded) { await ffmpeg.unmount('/in').catch(() => {}); }
+  // 前のファイルのマウント解除は順番待ちに入れる（書き出し中でも画面を止めない）
+  if (state.mounted && ffmpeg?.loaded) { const ff = ffmpeg; withEngine(() => ff.unmount('/in').catch(() => {})); }
   Object.assign(state, { file, url: URL.createObjectURL(file), mounted: false, peaks: null, duration: 0, canPlay: true, fps: null, vfr: false });
   showFrameUI();
   const isVideo = (file.type || '').startsWith('video/') || VIDEO_EXTS.includes(extOf(file.name));
@@ -234,7 +247,8 @@ async function openFile(file) {
   el.fileMeta.textContent = fmtSize(file.size);
   renderFileWarn();
   renderMemBanner();
-  el.exportStatus.textContent = '';
+  statusView = null;
+  renderStatus();
   setupFormats();
 
   // エンジンは裏で読み込みを始めておく（書き出し・大きいファイルの波形に必要）
@@ -248,11 +262,14 @@ async function openFile(file) {
     const cleanup = () => { media.removeEventListener('loadedmetadata', ok); media.removeEventListener('error', ng); };
     media.addEventListener('loadedmetadata', ok);
     media.addEventListener('error', ng);
+    setTimeout(() => { cleanup(); resolve(0); }, META_TIMEOUT_MS);
     media.src = state.url;
     media.load();
   });
 
-  const [mediaDur, wave] = await Promise.all([meta, buildPeaks(file).catch((e) => ({ error: e }))]);
+  const mediaDur = await meta;
+  if (state.file !== file) return;
+  const wave = await buildPeaks(file, mediaDur).catch((e) => ({ error: e }));
   if (state.file !== file) return;   // 途中で別のファイルが開かれた
   if (!state.canPlay) { el.video.hidden = true; el.noPlay.hidden = false; }
   state.peaks = wave?.peaks || null;
@@ -271,6 +288,7 @@ async function openFile(file) {
   fitZoom();
   syncInputs();
   draw();
+  updateExportUI();   // 長さが分かったので書き出しボタンを有効にする
   // 動画はフレームレートを調べて、フレーム番号での表示・指定を有効にする
   if (state.kind === 'video') {
     const info = await probe().catch(() => null);
@@ -304,9 +322,10 @@ function peaksFromSamples(channels, rate) {
   return { min, max, rate: rate / step };
 }
 
-async function buildPeaks(file) {
-  // 小さめのファイルはブラウザの音声デコーダで（速い）。8kHz に間引いてメモリを節約
-  if (file.size <= MAX_DECODE_BYTES) {
+async function buildPeaks(file, knownDuration) {
+  // 小さめで短いファイルはブラウザの音声デコーダで（速い）。8kHz に間引いてメモリを節約
+  const shortEnough = knownDuration ? knownDuration <= MAX_DECODE_SECONDS : file.size <= 30 * 1024 * 1024;
+  if (file.size <= MAX_DECODE_BYTES && shortEnough) {
     try {
       const buf = await file.arrayBuffer();
       const ctx = new OfflineAudioContext(1, 1, DECODE_RATE);
@@ -378,10 +397,10 @@ function setRange(start, end, { keep = null } = {}) {
   const d = state.duration;
   start = clamp(start, 0, d);
   end = clamp(end, 0, d);
-  if (end - start < MIN_LEN) {
-    if (keep === 'end') start = Math.max(0, end - MIN_LEN);
-    else end = Math.min(d, start + MIN_LEN);
-    if (end - start < MIN_LEN) start = Math.max(0, end - MIN_LEN);
+  if (end - start < minLen()) {
+    if (keep === 'end') start = Math.max(0, end - minLen());
+    else end = Math.min(d, start + minLen());
+    if (end - start < minLen()) start = Math.max(0, end - minLen());
   }
   // 誤差だけ丸める（フレームの境界 n/fps を保つため 0.01 秒では丸めない）
   state.start = Math.round(start * 1e6) / 1e6;
@@ -412,12 +431,12 @@ function syncInputs() {
 }
 
 const num = (input) => { const v = parseFloat(input.value); return Number.isFinite(v) ? v : null; };
-el.startIn.addEventListener('change', () => { let v = num(el.startIn); if (v != null) { v = fit(v); setRange(v, Math.max(state.end, v + MIN_LEN), { keep: 'start' }); } else syncInputs(); });
-el.endIn.addEventListener('change', () => { let v = num(el.endIn); if (v != null) { v = fit(v); setRange(Math.min(state.start, v - MIN_LEN), v, { keep: 'end' }); } else syncInputs(); });
+el.startIn.addEventListener('change', () => { let v = num(el.startIn); if (v != null) { v = fit(v); setRange(v, Math.max(state.end, v + minLen()), { keep: 'start' }); } else syncInputs(); });
+el.endIn.addEventListener('change', () => { let v = num(el.endIn); if (v != null) { v = fit(v); setRange(Math.min(state.start, v - minLen()), v, { keep: 'end' }); } else syncInputs(); });
 el.lenIn.addEventListener('change', () => {
   let v = num(el.lenIn);
-  if (v == null || v < MIN_LEN) { syncInputs(); return; }
-  v = Math.max(fit(v), state.fps && el.snap.value === 'frame' ? frameTime(1) : MIN_LEN);
+  if (v == null || v < minLen()) { syncInputs(); return; }
+  v = Math.max(fit(v), state.fps && el.snap.value === 'frame' ? frameTime(1) : minLen());
   // 開始はそのまま。終わりが足りなければ開始を前にずらす
   let start = state.start;
   if (start + v > state.duration) start = Math.max(0, state.duration - v);
@@ -468,7 +487,7 @@ for (const b of document.querySelectorAll('[data-nudge]')) {
     if (b.dataset.nudge === 'start') setRange(fit(state.start + d), state.end, { keep: 'start' });
     else if (b.dataset.nudge === 'end') setRange(state.start, fit(state.end + d), { keep: 'end' });
     else {
-      const len = Math.max(MIN_LEN, fit(state.end - state.start + d));
+      const len = Math.max(minLen(), fit(state.end - state.start + d));
       let start = state.start;
       if (start + len > state.duration) start = Math.max(0, state.duration - len);
       setRange(start, start + len, { keep: 'start' });
@@ -478,8 +497,8 @@ for (const b of document.querySelectorAll('[data-nudge]')) {
 const playhead = () => (state.media && state.canPlay ? state.media.currentTime : state.cursor || 0);
 // フレーム単位モードでは、いま表示されているフレームの先頭を境界にする
 const playheadBoundary = () => (el.snap.value === 'frame' && state.fps ? frameTime(shownFrame(playhead())) : playhead());
-el.setStart.addEventListener('click', () => { const p = playheadBoundary(); setRange(p, Math.max(state.end, p + MIN_LEN), { keep: 'start' }); });
-el.setEnd.addEventListener('click', () => { const p = playheadBoundary(); setRange(Math.min(state.start, p - MIN_LEN), p, { keep: 'end' }); });
+el.setStart.addEventListener('click', () => { const p = playheadBoundary(); setRange(p, Math.max(state.end, p + minLen()), { keep: 'start' }); });
+el.setEnd.addEventListener('click', () => { const p = playheadBoundary(); setRange(Math.min(state.start, p - minLen()), p, { keep: 'end' }); });
 
 // ---------------------------------------------------------------------------
 // 再生
@@ -549,11 +568,11 @@ requestAnimationFrame(tick);
 // ---------------------------------------------------------------------------
 // タイムライン（ズーム・スクロール・描画）
 // ---------------------------------------------------------------------------
-const zoomToPps = (z) => state.minPps * Math.pow(MAX_PPS / state.minPps, z / 1000);
-const ppsToZoom = (p) => Math.round((1000 * Math.log(p / state.minPps)) / Math.log(MAX_PPS / state.minPps));
+const zoomToPps = (z) => state.minPps * Math.pow(maxPps() / state.minPps, z / 1000);
+const ppsToZoom = (p) => Math.round((1000 * Math.log(p / state.minPps)) / Math.log(maxPps() / state.minPps));
 
 function setPps(pps, anchorTime, anchorX) {
-  state.pps = clamp(pps, state.minPps, Math.max(state.minPps, MAX_PPS));
+  state.pps = clamp(pps, state.minPps, Math.max(state.minPps, maxPps()));
   el.tlInner.style.width = `${Math.max(el.tl.clientWidth, Math.ceil(state.duration * state.pps))}px`;
   el.zoom.value = String(ppsToZoom(state.pps) || 0);
   if (anchorTime != null) el.tl.scrollLeft = anchorTime * state.pps - anchorX;
@@ -610,7 +629,11 @@ function readColors() {
   const v = (n) => cs.getPropertyValue(n).trim();
   colors = { bg: v('--bg'), ink: v('--ink'), muted: v('--muted'), line: v('--line'), accent: v('--accent'), panel: v('--panel') };
 }
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); draw(); });
+{
+  const mq = matchMedia('(prefers-color-scheme: dark)');
+  const onChange = () => { readColors(); draw(); };
+  if (mq.addEventListener) mq.addEventListener('change', onChange); else mq.addListener?.(onChange);   // 古い Safari 用
+}
 
 let drawPending = false;
 function draw() {
@@ -760,8 +783,8 @@ el.canvas.addEventListener('pointermove', (e) => {
   if (!drag.moved) return;
   if (drag.mode === 'pan') { el.tl.scrollLeft = drag.scroll0 - (x - drag.x0); return; }
   const dt = time - drag.t0;
-  if (drag.mode === 'start') setRange(snapT(Math.min(time, state.end - MIN_LEN)), state.end, { keep: 'start' });
-  else if (drag.mode === 'end') setRange(state.start, snapT(Math.max(time, state.start + MIN_LEN)), { keep: 'end' });
+  if (drag.mode === 'start') setRange(snapT(Math.min(time, state.end - minLen())), state.end, { keep: 'start' });
+  else if (drag.mode === 'end') setRange(state.start, snapT(Math.max(time, state.start + minLen())), { keep: 'end' });
   else if (drag.mode === 'move') {
     const len = drag.end - drag.start;
     const s = clamp(snapT(drag.start + dt), 0, state.duration - len);
@@ -770,7 +793,7 @@ el.canvas.addEventListener('pointermove', (e) => {
     // 範囲外からドラッグ → 新しい範囲を作る
     drag.mode = 'new';
     const a = snapT(Math.min(drag.t0, time)), b = snapT(Math.max(drag.t0, time));
-    setRange(a, Math.max(b, a + MIN_LEN));
+    setRange(a, Math.max(b, a + minLen()));
   }
   // 端に近づいたら自動でスクロール
   const w = el.tl.clientWidth;
@@ -842,12 +865,32 @@ function updateExportUI() {
   el.muteField.hidden = f !== 'mp4';
   el.abrField.hidden = f !== 'mp3' && !(f === 'mp4' && !el.mute.checked);
   el.exportBtn.disabled = exporting || !state.duration;
+  el.openOther.disabled = exporting;
   el.exportBtn.textContent = t(exporting ? 'trim.exporting' : 'trim.export');
   el.cancelBtn.hidden = !exporting;
 }
 el.mute.addEventListener('change', updateExportUI);
 
 let lastResultUrl = null;
+// 書き出し状態の表示（言語を切り替えたら描き直せるよう、内容を覚えておく）
+let statusView = null;
+function setStatus(key, vars = {}) { statusView = { key, vars }; renderStatus(); }
+function renderStatus() {
+  el.exportStatus.innerHTML = '';
+  if (!statusView) return;
+  if (!statusView.result) { el.exportStatus.textContent = t(statusView.key, statusView.vars); return; }
+  const r = statusView.result;
+  const parts = [t('trim.done', { size: fmtSize(r.size), sec: r.sec })];
+  if (r.actual) parts.push(t('trim.actual', { len: r.actual.toFixed(r.digits) }) + (r.frames ? t('trim.actualFramesParen', { n: r.frames }) : ''));
+  const msg = document.createElement('span');
+  msg.textContent = parts.join(t('trim.sep'));
+  const a = document.createElement('a');
+  a.className = 'dl-link';
+  a.href = lastResultUrl;
+  a.download = r.name;
+  a.textContent = `${t('job.download')}: ${r.name}`;
+  el.exportStatus.append(msg, a);
+}
 el.exportBtn.addEventListener('click', async () => {
   if (exporting || !state.duration) return;
   stopPlayback();
@@ -858,13 +901,17 @@ el.exportBtn.addEventListener('click', async () => {
   const frames = state.fps && isAligned(state.start) && isAligned(state.end) ? boundaryFrame(state.end) - boundaryFrame(state.start) : null;
   let lastFrame = null;
   const fmt = el.fmt.value;
-  const status = (key, vars) => { el.exportStatus.textContent = t(key, vars); };
+  // 書き出し開始時点のファイル・設定で固定する
+  const file = state.file;
+  const digits = state.fps ? 3 : 2;
+  const opts = { quality: el.quality.value, mute: el.mute.checked, abr: el.abr.value };
+  const status = (key, vars) => setStatus(key, vars);
   status('trim.preparing');
   const t0 = performance.now();
   try {
     await withEngine(() => exportNow());
   } catch (e) {
-    if (!cancelled) el.exportStatus.textContent = t('trim.failed', { msg: e?.message || e });
+    if (!cancelled) setStatus('trim.failed', { msg: e?.message || e });
   } finally {
     onLogLine = null;
     exporting = false;
@@ -882,11 +929,11 @@ el.exportBtn.addEventListener('click', async () => {
         '-map', '0:v:0', '-map', '0:a?',
         // x264 は縦横が偶数でないと書き出せないので、奇数なら 1px 削る
         '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', el.quality.value, '-pix_fmt', 'yuv420p',
-        ...(el.mute.checked ? ['-an'] : ['-c:a', 'aac', '-b:a', el.abr.value]),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', opts.quality, '-pix_fmt', 'yuv420p',
+        ...(opts.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', opts.abr]),
         '-movflags', '+faststart',
       ];
-    } else if (fmt === 'mp3') codec = ['-vn', '-c:a', 'libmp3lame', '-b:a', el.abr.value];
+    } else if (fmt === 'mp3') codec = ['-vn', '-c:a', 'libmp3lame', '-b:a', opts.abr];
     else codec = ['-vn', '-c:a', 'pcm_s16le'];
     // -ss を入力の前に置き、再エンコードするので指定位置ぴったりから切り出せる
     if (fmt === 'mp4' && frames) codec.push('-frames:v', String(frames));
@@ -901,19 +948,23 @@ el.exportBtn.addEventListener('click', async () => {
       const done = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
       status('trim.progress', { pct: Math.min(100, Math.round((done / len) * 100)) });
     };
+    const mark = logBuf.length;
     const code = await execSafe(ff, args);
     onLogLine = null;
-    if (code !== 0) throw new Error(t('err.ffmpeg', { code }));
+    const runLog = logBuf.slice(Math.max(0, mark - 200));
+    if (code !== 0) throw new Error(t(ffmpegErrorKey(runLog) || 'err.ffmpeg', { code }));
+    if (wroteNothing(runLog)) throw new Error(t('err.empty'));
     const data = await ff.readFile(out);
     await ff.deleteFile(out).catch(() => {});
     const mime = { mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' }[fmt];
     const blob = new Blob([data.buffer], { type: mime });
     if (lastResultUrl) URL.revokeObjectURL(lastResultUrl);
     lastResultUrl = URL.createObjectURL(blob);
-    const name = `${baseName(state.file.name)}_${start.toFixed(1)}-${(start + len).toFixed(1)}s.${fmt}`;
+    const name = `${baseName(file.name)}_${start.toFixed(1)}-${(start + len).toFixed(1)}s.${fmt}`;
     // 書き出したファイルの実際の長さを確認して表示
     const actual = await mediaDuration(lastResultUrl, fmt === 'mp4' ? 'video' : 'audio');
-    showResult(name, blob.size, actual, ((performance.now() - t0) / 1000).toFixed(1), fmt === 'mp4' ? lastFrame : null);
+    statusView = { result: { name, size: blob.size, actual, digits, sec: ((performance.now() - t0) / 1000).toFixed(1), frames: fmt === 'mp4' ? lastFrame : null } };
+    renderStatus();
     const a = document.createElement('a');
     a.href = lastResultUrl; a.download = name; a.click();
   }
@@ -926,8 +977,10 @@ el.cancelBtn.addEventListener('click', () => {
   ffmpeg.terminate();   // Worker を止める。次に使うときに読み込み直す
   ffmpeg = null;
   state.mounted = false;
-  el.exportStatus.textContent = t('job.cancelled');
+  setStatus('job.cancelled');
+  // ファイルは開いたままなので、エンジンはすぐ読み込み直す
   setEngine('idle', 'trim.engineIdle', 0);
+  loadEngine().catch(() => {});
 });
 
 function mediaDuration(url, kind) {
@@ -942,19 +995,6 @@ function mediaDuration(url, kind) {
   });
 }
 
-function showResult(name, size, actual, sec, frames) {
-  el.exportStatus.innerHTML = '';
-  const msg = document.createElement('span');
-  msg.textContent = t('trim.done', { size: fmtSize(size), sec })
-    + (actual ? ` ・ ${t('trim.actual', { len: actual.toFixed(state.fps ? 3 : 2) })}` : '')
-    + (frames ? `（${t('trim.actualFrames', { n: frames })}）` : '');
-  const a = document.createElement('a');
-  a.className = 'dl-link';
-  a.href = lastResultUrl;
-  a.download = name;
-  a.textContent = `${t('job.download')}: ${name}`;
-  el.exportStatus.append(msg, a);
-}
 
 // ---------------------------------------------------------------------------
 // ファイル選択・ドロップ
@@ -977,6 +1017,8 @@ window.addEventListener('drop', (e) => {
 function refreshLanguage() {
   applyStatic();
   document.title = `${t('trim.title')} — ${t('app.name')}`;
+  document.querySelector('meta[name="description"]')?.setAttribute('content', t('trim.description'));
+  renderStatus();
   el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
   if (state.file) { setupFormats(); showFrameUI(); }
   renderFileWarn();

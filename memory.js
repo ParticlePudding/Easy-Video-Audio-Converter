@@ -43,7 +43,29 @@ export function formatLimit(bytes) {
 }
 
 // ffmpeg.wasm やブラウザがメモリ不足で失敗したときのエラーか
-const OOM_RE = /\bOOM\b|out of memory|Cannot enlarge memory|memory access out of bounds|Array buffer allocation failed|allocation failed|Aborted\(\)|RangeError: (?:Invalid typed array length|Array buffer)|Cannot allocate memory/i;
+// ※ ffmpeg.wasm は成功・失敗に関係なく最後に "Aborted()" をログに出すので、それでは判定しない
+const OOM_RE = /\bOOM\b|Out of memory|Cannot enlarge memory|memory access out of bounds|Array buffer allocation failed|Cannot allocate memory|RangeError: (?:Invalid typed array length|Array buffer allocation)/i;
 export function isOutOfMemory(...texts) {
   return texts.some((s) => s && OOM_RE.test(String(s)));
+}
+
+// よくある ffmpeg の失敗を、分かりやすいメッセージのキーに変換する（該当なしなら null）
+export function ffmpegErrorKey(log) {
+  const s = String(log || '');
+  if (OOM_RE.test(s)) return 'err.oom';
+  if (/Output file (?:#\d+ )?does not contain any stream|matches no streams|Stream map '0:a' matches no streams/i.test(s)) {
+    return /0:a|Audio|audio/i.test(s) ? 'err.noAudio' : 'err.noStream';
+  }
+  if (/Output file is empty, nothing was encoded/i.test(s)) return 'err.empty';
+  if (/not divisible by 2/i.test(s)) return 'err.oddSize';
+  if (/Invalid data found when processing input|could not find codec parameters|moov atom not found/i.test(s)) return 'err.badInput';
+  return null;
+}
+
+// ffmpeg の最後の集計行（"video:0kB audio:0kB ..."）から、何も書き出されなかったかを判定する
+export function wroteNothing(log) {
+  const all = [...String(log || '').matchAll(/video:\s*(\d+)\w*B\s+audio:\s*(\d+)\w*B/g)];
+  if (!all.length) return /Output file is empty, nothing was encoded/i.test(String(log || ''));
+  const last = all[all.length - 1];
+  return Number(last[1]) === 0 && Number(last[2]) === 0;
 }
