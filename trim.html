@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <!-- CSP は index.html と同じ（外部への通信をすべて禁止）。説明は index.html を参照 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; child-src blob:; connect-src 'self' blob:; img-src 'self' blob: data:; media-src blob:; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>トリミング — かんたん動画・音声変換</title>
+  <meta name="description" content="動画・音声を波形を見ながら切り出し。ファイルはアップロードされず、ブラウザの中だけで処理します。">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff6b35'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="trim-page">
+  <header class="top">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">✂</span>
+      <div>
+        <h1 data-i18n="trim.title">トリミング</h1>
+        <p class="tagline" data-i18n="trim.tagline">波形を見ながら範囲を選んで、動画・音声を切り出します。ファイルはパソコンの外に送信されません</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <a class="ghost small navlink" href="index.html" data-i18n="nav.toConvert">← 変換ツール</a>
+      <button type="button" id="langBtn" class="ghost small lang" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
+      <div id="engine" class="engine" data-state="idle">
+        <span class="dot"></span><span id="engineText"></span>
+        <div class="engine-bar"><div id="engineBar"></div></div>
+      </div>
+    </div>
+  </header>
+
+  <main class="trim-main">
+    <section class="panel">
+      <label id="drop" class="drop" tabindex="0">
+        <input id="fileInput" type="file" accept="video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
+        <span class="drop-icon" aria-hidden="true">⇪</span>
+        <span class="drop-main" data-i18n="trim.drop">ここにドロップ、またはクリックしてファイルを選択</span>
+        <span class="drop-sub" data-i18n="trim.dropSub">動画（MP4 など）・音声（MP3 / WAV など）</span>
+      </label>
+
+      <div id="editor" hidden>
+        <div class="trim-file">
+          <b id="fileName"></b><span id="fileMeta" class="muted"></span>
+          <button type="button" id="openOther" class="ghost small" data-i18n="trim.openOther">別のファイルを開く</button>
+        </div>
+
+        <div class="trim-stage">
+          <video id="video" playsinline preload="auto" hidden></video>
+          <audio id="audio" preload="auto" hidden></audio>
+          <p id="noPlay" class="info-note" hidden data-i18n="trim.noPlay">このブラウザでは再生できない形式です。波形と数値で範囲を指定して書き出せます。</p>
+          <div class="trim-length" aria-live="polite">
+            <span data-i18n="trim.selLength">選択の長さ</span>
+            <output id="lenBig">0.00</output><span data-i18n="trim.sec">秒</span>
+          </div>
+        </div>
+
+        <div class="trim-toolbar">
+          <div class="trim-transport">
+            <button type="button" id="playSel" class="primary small" data-i18n="trim.playSel">▶ 選択範囲を再生</button>
+            <button type="button" id="playAll" class="ghost small" data-i18n="trim.play">▶ 再生</button>
+            <label class="check"><input type="checkbox" id="loop"> <span data-i18n="trim.loop">ループ</span></label>
+            <span class="trim-time"><span data-i18n="trim.position">現在位置</span> <output id="posOut">0.00</output></span>
+          </div>
+          <div class="trim-zoom">
+            <button type="button" id="zoomOut" class="ghost small" data-i18n-title="trim.zoomOut" aria-label="zoom out">−</button>
+            <input type="range" id="zoom" min="0" max="1000" value="0" data-i18n-title="trim.zoom">
+            <button type="button" id="zoomIn" class="ghost small" data-i18n-title="trim.zoomIn" aria-label="zoom in">＋</button>
+            <button type="button" id="zoomFit" class="ghost small" data-i18n="trim.fit">全体</button>
+          </div>
+        </div>
+
+        <div id="tl" class="trim-tl" tabindex="0" data-i18n-title="trim.tlHelp">
+          <div id="tlInner"><canvas id="wave"></canvas></div>
+        </div>
+        <p id="waveNote" class="info-note" hidden></p>
+
+        <div class="trim-range">
+          <div class="trim-edge">
+            <span class="trim-label" data-i18n="trim.start">開始</span>
+            <button type="button" class="ghost small" data-nudge="start" data-d="-0.1">−0.1</button>
+            <input type="number" id="startIn" step="0.1" min="0" inputmode="decimal">
+            <button type="button" class="ghost small" data-nudge="start" data-d="0.1">+0.1</button>
+            <button type="button" id="setStart" class="ghost small" data-i18n="trim.setStart">現在位置を開始に</button>
+          </div>
+          <div class="trim-edge">
+            <span class="trim-label" data-i18n="trim.end">終了</span>
+            <button type="button" class="ghost small" data-nudge="end" data-d="-0.1">−0.1</button>
+            <input type="number" id="endIn" step="0.1" min="0" inputmode="decimal">
+            <button type="button" class="ghost small" data-nudge="end" data-d="0.1">+0.1</button>
+            <button type="button" id="setEnd" class="ghost small" data-i18n="trim.setEnd">現在位置を終了に</button>
+          </div>
+          <div class="trim-edge">
+            <span class="trim-label" data-i18n="trim.length">長さ</span>
+            <button type="button" class="ghost small" data-nudge="len" data-d="-0.1">−0.1</button>
+            <input type="number" id="lenIn" step="0.1" min="0.1" inputmode="decimal">
+            <button type="button" class="ghost small" data-nudge="len" data-d="0.1">+0.1</button>
+            <span class="hint" data-i18n="trim.lengthHint">開始位置はそのままで終了を合わせます</span>
+          </div>
+          <label class="check"><input type="checkbox" id="snap" checked> <span data-i18n="trim.snap">ドラッグを 0.1 秒単位にそろえる</span></label>
+        </div>
+
+        <div class="trim-export">
+          <label class="field"><span data-i18n="trim.format">書き出し形式</span>
+            <select id="fmt"></select>
+          </label>
+          <label class="field" id="qualityField"><span data-i18n="trim.quality">画質</span>
+            <select id="quality">
+              <option value="18" data-i18n="trim.qHigh">高画質</option>
+              <option value="23" selected data-i18n="trim.qStd">標準</option>
+              <option value="28" data-i18n="trim.qLow">軽量</option>
+            </select>
+          </label>
+          <label class="field" id="abrField"><span data-i18n="opt.abr">音声ビットレート</span>
+            <select id="abr">
+              <option value="128k">128 kbps</option>
+              <option value="192k" selected>192 kbps</option>
+              <option value="320k">320 kbps</option>
+            </select>
+          </label>
+          <label class="field check" id="muteField"><input type="checkbox" id="mute"> <span data-i18n="opt.mute">音声を削除</span></label>
+          <div class="trim-export-actions">
+            <button type="button" id="exportBtn" class="primary" data-i18n="trim.export">書き出す</button>
+            <button type="button" id="cancelBtn" class="ghost" hidden data-i18n="btn.cancel">中止</button>
+          </div>
+          <div id="exportStatus" class="trim-status" aria-live="polite"></div>
+        </div>
+
+        <p class="hint trim-keys" data-i18n="trim.keys">キー操作：Space 再生/停止 ・ ← → 0.1 秒移動（Shift で 1 秒）・ I / O 現在位置を開始 / 終了に ・ P 選択範囲を再生 ・ L ループ</p>
+      </div>
+    </section>
+
+    <details class="log panel">
+      <summary data-i18n="log">ffmpeg ログ</summary>
+      <pre id="log"></pre>
+    </details>
+  </main>
+
+  <footer class="foot">
+    <p data-i18n="foot.1"></p>
+    <p data-i18n-html="foot.2_html"></p>
+  </footer>
+
+  <script type="module" src="trim.js"></script>
+</body>
+</html>

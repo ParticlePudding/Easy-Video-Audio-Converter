@@ -1,6 +1,7 @@
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, setLang, getLang, detectLang, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
+import { LOCAL_ONLY, getCoreURLs } from './engine.js';
 
 // '@キー' は表示時に翻訳する
 const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
@@ -548,7 +549,6 @@ el.importInput.addEventListener('change', async () => {
 // ---------------------------------------------------------------------------
 let ffmpeg = null;
 let loading = null;
-let coreBlobURLs = null;   // wasm は一度だけダウンロードして使い回す
 let currentProgress = null;
 let logCapture = null;
 
@@ -560,53 +560,14 @@ function setEngine(state, key, ratio, vars = {}) {
   if (ratio != null) el.engineBar.style.width = `${Math.round(ratio * 100)}%`;
 }
 
-// 展開後の ffmpeg-core.wasm のサイズ（進捗表示の目安。vendor/core を更新したら合わせる）
-const WASM_SIZE_HINT = 32232419;
-
-// URL を取得して blob: URL にする。onProgress(受信バイト数, 全体の見込みバイト数) で進捗を通知。
-// ※ @ffmpeg/util の toBlobURL(…, true) は、GitHub Pages のように gzip 圧縮で配信されると
-//   Content-Length（圧縮後）と受信量（展開後）が食い違って失敗するため、自前で実装している。
-async function fetchBlobURL(url, mime, onProgress) {
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${url}`);
-  const reader = onProgress && resp.body?.getReader ? resp.body.getReader() : null;
-  if (!reader) return URL.createObjectURL(new Blob([await resp.arrayBuffer()], { type: mime }));
-  // 圧縮配信のときは Content-Length が展開後のサイズと一致しないので、目安の値を使う
-  const length = Number(resp.headers.get('Content-Length')) || 0;
-  const compressed = !!resp.headers.get('Content-Encoding');
-  let expected = !compressed && length > 0 ? length : WASM_SIZE_HINT;
-  const chunks = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    received += value.length;
-    if (received > expected) expected = received;
-    onProgress(received, expected);
-  }
-  return URL.createObjectURL(new Blob(chunks, { type: mime }));
-}
-
-async function getCoreURLs() {
-  if (coreBlobURLs) return coreBlobURLs;
-  const base = new URL('./vendor/core/', import.meta.url).href;
-  // Worker は blob: URL から起動する（blob Worker はページの CSP を引き継ぐので、Worker からの外部通信も制限される）
-  const classWorkerURL = await fetchBlobURL(new URL('./vendor/ffmpeg/worker.bundle.js', import.meta.url).href, 'text/javascript');
-  const coreURL = await fetchBlobURL(`${base}ffmpeg-core.js`, 'text/javascript');
-  const wasmURL = await fetchBlobURL(`${base}ffmpeg-core.wasm`, 'application/wasm', (received, total) => {
-    setEngine('loading', 'engine.loadingBytes', received / total, { got: (received / 1048576).toFixed(1), total: (total / 1048576).toFixed(1) });
-  });
-  coreBlobURLs = { classWorkerURL, coreURL, wasmURL };
-  return coreBlobURLs;
-}
-
 function loadEngine() {
   if (ffmpeg?.loaded) return Promise.resolve(ffmpeg);
   if (loading) return loading;
   loading = (async () => {
     setEngine('loading', 'engine.loading', 0);
-    const urls = await getCoreURLs();
+    const urls = await getCoreURLs((received, total) => {
+      setEngine('loading', 'engine.loadingBytes', received / total, { got: (received / 1048576).toFixed(1), total: (total / 1048576).toFixed(1) });
+    });
     const ff = new FFmpeg();
     ff.on('log', ({ message }) => { logCapture?.push(message); appendLog(message); });
     ff.on('progress', ({ progress }) => currentProgress?.(progress));
@@ -807,9 +768,6 @@ function splitArgs(str) {
 
 const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
 
-// ffmpeg にはローカルファイル（WORKERFS / MEMFS）以外を開かせない。
-// 各入力（-i）の直前と出力の直前に置くことで、tcp:// http:// data: concat: などのプロトコルを拒否させる。
-const LOCAL_ONLY = ['-protocol_whitelist', 'file'];
 
 // カスタム引数の検証。問題があればエラーメッセージ、なければ null
 // ※ 外部通信は CSP と Worker 内の通信遮断で止めている。ここは誤用・悪意あるプリセットへの追加の制限。

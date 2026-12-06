@@ -1,0 +1,761 @@
+// トリミングページ：波形を見ながら範囲を選び、ffmpeg.wasm で切り出す
+import { FFmpeg } from './vendor/ffmpeg/index.js';
+import { t, setLang, getLang, detectLang, applyStatic } from './i18n.js';
+import { LOCAL_ONLY, getCoreURLs } from './engine.js';
+
+const $ = (id) => document.getElementById(id);
+const el = {
+  engine: $('engine'), engineText: $('engineText'), engineBar: $('engineBar'),
+  drop: $('drop'), fileInput: $('fileInput'), editor: $('editor'),
+  fileName: $('fileName'), fileMeta: $('fileMeta'), openOther: $('openOther'),
+  video: $('video'), audio: $('audio'), noPlay: $('noPlay'), lenBig: $('lenBig'),
+  playSel: $('playSel'), playAll: $('playAll'), loop: $('loop'), posOut: $('posOut'),
+  zoom: $('zoom'), zoomIn: $('zoomIn'), zoomOut: $('zoomOut'), zoomFit: $('zoomFit'),
+  tl: $('tl'), tlInner: $('tlInner'), canvas: $('wave'), waveNote: $('waveNote'),
+  startIn: $('startIn'), endIn: $('endIn'), lenIn: $('lenIn'), setStart: $('setStart'), setEnd: $('setEnd'), snap: $('snap'),
+  fmt: $('fmt'), quality: $('quality'), abr: $('abr'), mute: $('mute'),
+  qualityField: $('qualityField'), abrField: $('abrField'), muteField: $('muteField'),
+  exportBtn: $('exportBtn'), cancelBtn: $('cancelBtn'), exportStatus: $('exportStatus'), log: $('log'),
+};
+
+const store = {
+  get(key, fallback) { try { const v = localStorage.getItem(`kantan-henkan.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(`kantan-henkan.${key}`, JSON.stringify(value)); } catch {} },
+};
+
+// ---------------------------------------------------------------------------
+// 状態
+// ---------------------------------------------------------------------------
+const MIN_LEN = 0.05;          // 選択範囲の最短（秒）
+const PEAK_RATE = 200;         // 波形データの細かさ（1 秒あたりの点数）
+const DECODE_RATE = 8000;      // 波形用に音声を間引くサンプリング周波数
+const MAX_DECODE_BYTES = 150 * 1024 * 1024;   // これより大きいファイルはブラウザでなく ffmpeg で波形を作る
+const MAX_PPS = 1500;          // 最大ズーム（1 秒あたりのピクセル数）
+
+const state = {
+  file: null, url: null, kind: null, media: null, canPlay: true,
+  duration: 0, peaks: null,
+  start: 0, end: 0,
+  pps: 100, minPps: 10,
+  selPlaying: false,
+  mounted: false,
+};
+
+// ---------------------------------------------------------------------------
+// ffmpeg エンジン（必要になったときに読み込む）
+// ---------------------------------------------------------------------------
+let ffmpeg = null;
+let loading = null;
+let engineStatus = { key: 'trim.engineIdle', vars: {} };
+let logCapture = null;
+let onLogLine = null;
+
+function setEngine(st, key, ratio, vars = {}) {
+  engineStatus = { key, vars };
+  el.engine.dataset.state = st;
+  el.engineText.textContent = t(key, vars);
+  if (ratio != null) el.engineBar.style.width = `${Math.round(ratio * 100)}%`;
+}
+
+function loadEngine() {
+  if (ffmpeg?.loaded) return Promise.resolve(ffmpeg);
+  if (loading) return loading;
+  loading = (async () => {
+    setEngine('loading', 'engine.loading', 0);
+    const urls = await getCoreURLs((received, total) => {
+      setEngine('loading', 'engine.loadingBytes', received / total, { got: (received / 1048576).toFixed(1), total: (total / 1048576).toFixed(1) });
+    });
+    const ff = new FFmpeg();
+    ff.on('log', ({ message }) => { logCapture?.push(message); onLogLine?.(message); appendLog(message); });
+    await ff.load(urls);
+    ffmpeg = ff;
+    state.mounted = false;
+    setEngine('ready', 'engine.ready', 1);
+    return ff;
+  })().catch((e) => {
+    setEngine('error', 'engine.error', null, { msg: e?.message || e });
+    throw e;
+  }).finally(() => { loading = null; updateExportUI(); });
+  return loading;
+}
+
+// 入力ファイルを /in にマウント（ファイル全体を wasm メモリにコピーしない）
+async function mountInput(ff) {
+  if (state.mounted) return `/in/${state.file.name}`;
+  await ff.createDir('/in').catch(() => {});
+  await ff.unmount('/in').catch(() => {});
+  await ff.mount('WORKERFS', { files: [state.file] }, '/in');
+  state.mounted = true;
+  return `/in/${state.file.name}`;
+}
+
+let logBuf = '';
+let logPending = false;
+function appendLog(line) {
+  logBuf += line + '\n';
+  if (logBuf.length > 200_000) logBuf = logBuf.slice(-200_000);
+  if (logPending) return;
+  logPending = true;
+  requestAnimationFrame(() => { el.log.textContent = logBuf; el.log.scrollTop = el.log.scrollHeight; logPending = false; });
+}
+
+// ---------------------------------------------------------------------------
+// ファイル読み込み
+// ---------------------------------------------------------------------------
+const VIDEO_EXTS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'avi', 'ts', 'mts', 'm2ts', '3gp'];
+const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
+const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
+const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+
+function fmtTime(sec, digits = 2) {
+  const neg = sec < 0 ? '-' : '';
+  sec = Math.abs(sec);
+  const m = Math.floor(sec / 60);
+  const s = (sec - m * 60).toFixed(digits).padStart(digits ? digits + 3 : 2, '0');
+  return `${neg}${m}:${s}`;
+}
+
+async function openFile(file) {
+  if (!file) return;
+  stopPlayback();
+  if (state.url) URL.revokeObjectURL(state.url);
+  if (state.mounted && ffmpeg?.loaded) { await ffmpeg.unmount('/in').catch(() => {}); }
+  Object.assign(state, { file, url: URL.createObjectURL(file), mounted: false, peaks: null, duration: 0, canPlay: true });
+  const isVideo = (file.type || '').startsWith('video/') || VIDEO_EXTS.includes(extOf(file.name));
+  state.kind = isVideo ? 'video' : 'audio';
+  state.media = isVideo ? el.video : el.audio;
+  el.video.hidden = !isVideo;
+  el.audio.hidden = true;
+  el.noPlay.hidden = true;
+  el.waveNote.hidden = true;
+  el.video.removeAttribute('src');
+  el.audio.removeAttribute('src');
+  el.drop.hidden = true;
+  el.editor.hidden = false;
+  el.fileName.textContent = file.name;
+  el.fileMeta.textContent = fmtSize(file.size);
+  el.exportStatus.textContent = '';
+  setupFormats();
+
+  // エンジンは裏で読み込みを始めておく（書き出し・大きいファイルの波形に必要）
+  loadEngine().catch(() => {});
+
+  // 再生用（ブラウザが再生できる形式なら）
+  const media = state.media;
+  const meta = new Promise((resolve) => {
+    const ok = () => { cleanup(); resolve(Number.isFinite(media.duration) ? media.duration : 0); };
+    const ng = () => { cleanup(); state.canPlay = false; resolve(0); };
+    const cleanup = () => { media.removeEventListener('loadedmetadata', ok); media.removeEventListener('error', ng); };
+    media.addEventListener('loadedmetadata', ok);
+    media.addEventListener('error', ng);
+    media.src = state.url;
+    media.load();
+  });
+
+  const [mediaDur, wave] = await Promise.all([meta, buildPeaks(file).catch((e) => ({ error: e }))]);
+  if (state.file !== file) return;   // 途中で別のファイルが開かれた
+  if (!state.canPlay) { el.video.hidden = true; el.noPlay.hidden = false; }
+  state.peaks = wave?.peaks || null;
+  state.duration = mediaDur || wave?.duration || (await probeDuration().catch(() => 0));
+  if (!state.peaks) {
+    el.waveNote.hidden = false;
+    el.waveNote.textContent = t('trim.noWave');
+  }
+  if (!state.duration) {
+    el.waveNote.hidden = false;
+    el.waveNote.textContent = t('trim.noDuration');
+    return;
+  }
+  state.start = 0;
+  state.end = state.duration;
+  fitZoom();
+  syncInputs();
+  draw();
+}
+
+// ---------------------------------------------------------------------------
+// 波形データ（min / max のピーク列）
+// ---------------------------------------------------------------------------
+function peaksFromSamples(channels, rate) {
+  const step = Math.max(1, Math.round(rate / PEAK_RATE));
+  const len = channels[0].length;
+  const n = Math.ceil(len / step);
+  const min = new Float32Array(n), max = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    let lo = 0, hi = 0;
+    const from = i * step, to = Math.min(len, from + step);
+    for (const ch of channels) {
+      for (let j = from; j < to; j++) { const v = ch[j]; if (v < lo) lo = v; else if (v > hi) hi = v; }
+    }
+    min[i] = lo; max[i] = hi;
+  }
+  return { min, max, rate: rate / step };
+}
+
+async function buildPeaks(file) {
+  // 小さめのファイルはブラウザの音声デコーダで（速い）。8kHz に間引いてメモリを節約
+  if (file.size <= MAX_DECODE_BYTES) {
+    try {
+      const buf = await file.arrayBuffer();
+      const ctx = new OfflineAudioContext(1, 1, DECODE_RATE);
+      const audio = await ctx.decodeAudioData(buf);
+      const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+      return { peaks: peaksFromSamples(channels, audio.sampleRate), duration: audio.duration };
+    } catch { /* ブラウザが読めない形式 → ffmpeg へ */ }
+  }
+  // ffmpeg で音声だけをモノラル 8kHz の生データにして読み込む
+  const ff = await loadEngine();
+  const inPath = await mountInput(ff);
+  const out = '/wave.pcm';
+  const code = await ff.exec(['-hide_banner', '-y', ...LOCAL_ONLY, '-i', inPath, '-vn', '-ac', '1', '-ar', String(DECODE_RATE),
+    '-f', 's16le', '-threads', '1', ...LOCAL_ONLY, out]);
+  if (code !== 0) throw new Error('no audio');
+  const data = await ff.readFile(out);
+  await ff.deleteFile(out).catch(() => {});
+  const i16 = new Int16Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 2));
+  const f32 = new Float32Array(i16.length);
+  for (let i = 0; i < i16.length; i++) f32[i] = i16[i] / 32768;
+  return { peaks: peaksFromSamples([f32], DECODE_RATE), duration: f32.length / DECODE_RATE };
+}
+
+async function probeDuration() {
+  const ff = await loadEngine();
+  const inPath = await mountInput(ff);
+  logCapture = [];
+  try { await ff.exec(['-hide_banner', ...LOCAL_ONLY, '-i', inPath]); }
+  finally {
+    const text = logCapture.join('\n');
+    logCapture = null;
+    const m = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+    if (m) return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// 選択範囲
+// ---------------------------------------------------------------------------
+const round2 = (v) => Math.round(v * 100) / 100;
+const snapT = (v) => (el.snap.checked ? Math.round(v * 10) / 10 : round2(v));
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+function setRange(start, end, { keep = null } = {}) {
+  const d = state.duration;
+  start = clamp(start, 0, d);
+  end = clamp(end, 0, d);
+  if (end - start < MIN_LEN) {
+    if (keep === 'end') start = Math.max(0, end - MIN_LEN);
+    else end = Math.min(d, start + MIN_LEN);
+    if (end - start < MIN_LEN) start = Math.max(0, end - MIN_LEN);
+  }
+  state.start = round2(start);
+  state.end = round2(end);
+  syncInputs();
+  draw();
+}
+
+function syncInputs() {
+  const len = state.end - state.start;
+  if (document.activeElement !== el.startIn) el.startIn.value = state.start.toFixed(2);
+  if (document.activeElement !== el.endIn) el.endIn.value = state.end.toFixed(2);
+  if (document.activeElement !== el.lenIn) el.lenIn.value = len.toFixed(2);
+  el.startIn.max = el.endIn.max = el.lenIn.max = state.duration.toFixed(2);
+  el.lenBig.textContent = len.toFixed(2);
+}
+
+const num = (input) => { const v = parseFloat(input.value); return Number.isFinite(v) ? v : null; };
+el.startIn.addEventListener('change', () => { const v = num(el.startIn); if (v != null) setRange(v, Math.max(state.end, v + MIN_LEN), { keep: 'start' }); else syncInputs(); });
+el.endIn.addEventListener('change', () => { const v = num(el.endIn); if (v != null) setRange(Math.min(state.start, v - MIN_LEN), v, { keep: 'end' }); else syncInputs(); });
+el.lenIn.addEventListener('change', () => {
+  const v = num(el.lenIn);
+  if (v == null || v < MIN_LEN) { syncInputs(); return; }
+  // 開始はそのまま。終わりが足りなければ開始を前にずらす
+  let start = state.start;
+  if (start + v > state.duration) start = Math.max(0, state.duration - v);
+  setRange(start, start + v, { keep: 'start' });
+});
+for (const input of [el.startIn, el.endIn, el.lenIn]) {
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+  input.addEventListener('blur', syncInputs);
+}
+for (const b of document.querySelectorAll('[data-nudge]')) {
+  b.addEventListener('click', () => {
+    const d = Number(b.dataset.d);
+    if (b.dataset.nudge === 'start') setRange(state.start + d, state.end, { keep: 'start' });
+    else if (b.dataset.nudge === 'end') setRange(state.start, state.end + d, { keep: 'end' });
+    else {
+      const len = Math.max(MIN_LEN, state.end - state.start + d);
+      let start = state.start;
+      if (start + len > state.duration) start = Math.max(0, state.duration - len);
+      setRange(start, start + len, { keep: 'start' });
+    }
+  });
+}
+const playhead = () => (state.media && state.canPlay ? state.media.currentTime : state.cursor || 0);
+el.setStart.addEventListener('click', () => setRange(playhead(), Math.max(state.end, playhead() + MIN_LEN), { keep: 'start' }));
+el.setEnd.addEventListener('click', () => setRange(Math.min(state.start, playhead() - MIN_LEN), playhead(), { keep: 'end' }));
+
+// ---------------------------------------------------------------------------
+// 再生
+// ---------------------------------------------------------------------------
+function seek(time) {
+  time = clamp(time, 0, state.duration);
+  state.cursor = time;
+  if (state.media && state.canPlay) state.media.currentTime = time;
+  draw();
+}
+
+function stopPlayback() {
+  state.selPlaying = false;
+  state.media?.pause();
+  updatePlayButtons();
+}
+
+function playSelection() {
+  if (!state.canPlay || !state.media) return;
+  if (state.selPlaying && !state.media.paused) { stopPlayback(); return; }
+  state.selPlaying = true;
+  state.media.currentTime = state.start;
+  state.media.play().catch(() => {});
+  updatePlayButtons();
+}
+
+function togglePlay() {
+  if (!state.canPlay || !state.media) return;
+  if (!state.media.paused) { stopPlayback(); return; }
+  state.selPlaying = false;
+  if (state.media.currentTime >= state.duration - 0.01) state.media.currentTime = 0;
+  state.media.play().catch(() => {});
+  updatePlayButtons();
+}
+
+function updatePlayButtons() {
+  const playing = state.media && !state.media.paused;
+  el.playSel.textContent = t(playing && state.selPlaying ? 'trim.stop' : 'trim.playSel');
+  el.playAll.textContent = t(playing && !state.selPlaying ? 'trim.pause' : 'trim.play');
+}
+
+el.playSel.addEventListener('click', playSelection);
+el.playAll.addEventListener('click', togglePlay);
+for (const m of [el.video, el.audio]) {
+  m.addEventListener('pause', updatePlayButtons);
+  m.addEventListener('play', updatePlayButtons);
+  m.addEventListener('ended', () => { state.selPlaying = false; updatePlayButtons(); });
+}
+
+// 再生中の監視（選択範囲の終わりで止める／ループ、表示の更新）
+function tick() {
+  const m = state.media;
+  if (m && !m.paused && state.selPlaying && m.currentTime >= state.end) {
+    if (el.loop.checked) m.currentTime = state.start;
+    else { m.pause(); m.currentTime = state.end; state.selPlaying = false; updatePlayButtons(); }
+  }
+  if (m && !m.paused) {
+    followPlayhead();
+    draw();
+  }
+  el.posOut.textContent = fmtTime(playhead());
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// ---------------------------------------------------------------------------
+// タイムライン（ズーム・スクロール・描画）
+// ---------------------------------------------------------------------------
+const zoomToPps = (z) => state.minPps * Math.pow(MAX_PPS / state.minPps, z / 1000);
+const ppsToZoom = (p) => Math.round((1000 * Math.log(p / state.minPps)) / Math.log(MAX_PPS / state.minPps));
+
+function setPps(pps, anchorTime, anchorX) {
+  state.pps = clamp(pps, state.minPps, Math.max(state.minPps, MAX_PPS));
+  el.tlInner.style.width = `${Math.max(el.tl.clientWidth, Math.ceil(state.duration * state.pps))}px`;
+  el.zoom.value = String(ppsToZoom(state.pps) || 0);
+  if (anchorTime != null) el.tl.scrollLeft = anchorTime * state.pps - anchorX;
+  draw();
+}
+
+function fitZoom() {
+  state.minPps = Math.max(0.01, el.tl.clientWidth / Math.max(0.1, state.duration));
+  setPps(state.minPps, 0, 0);
+}
+
+function zoomBy(factor) {
+  const w = el.tl.clientWidth;
+  // 再生位置が見えていればそこを中心に、なければ画面の中央を中心に拡大
+  const ph = playhead() * state.pps - el.tl.scrollLeft;
+  const x = ph >= 0 && ph <= w ? ph : w / 2;
+  setPps(state.pps * factor, (el.tl.scrollLeft + x) / state.pps, x);
+}
+
+el.zoom.addEventListener('input', () => {
+  const w = el.tl.clientWidth;
+  const center = (el.tl.scrollLeft + w / 2) / state.pps;
+  setPps(zoomToPps(Number(el.zoom.value)), center, w / 2);
+});
+el.zoomIn.addEventListener('click', () => zoomBy(2));
+el.zoomOut.addEventListener('click', () => zoomBy(0.5));
+el.zoomFit.addEventListener('click', fitZoom);
+el.tl.addEventListener('scroll', () => draw());
+el.tl.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey && !e.metaKey) return;   // Ctrl（Mac は ⌘）＋ホイールで拡大縮小
+  e.preventDefault();
+  const x = e.clientX - el.tl.getBoundingClientRect().left;
+  setPps(state.pps * (e.deltaY < 0 ? 1.25 : 0.8), (el.tl.scrollLeft + x) / state.pps, x);
+}, { passive: false });
+new ResizeObserver(() => {
+  if (!state.duration) return;
+  const wasFit = state.pps <= state.minPps * 1.001;
+  state.minPps = Math.max(0.01, el.tl.clientWidth / state.duration);
+  setPps(wasFit ? state.minPps : state.pps);
+}).observe(el.tl);
+
+function followPlayhead() {
+  const x = playhead() * state.pps - el.tl.scrollLeft;
+  const w = el.tl.clientWidth;
+  if (x > w * 0.9 || x < 0) el.tl.scrollLeft = playhead() * state.pps - w * 0.1;
+}
+
+const RULER_H = 22;
+const HANDLE_HIT = 10;
+let colors = null;
+function readColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n) => cs.getPropertyValue(n).trim();
+  colors = { bg: v('--bg'), ink: v('--ink'), muted: v('--muted'), line: v('--line'), accent: v('--accent'), panel: v('--panel') };
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { readColors(); draw(); });
+
+let drawPending = false;
+function draw() {
+  if (drawPending) return;
+  drawPending = true;
+  requestAnimationFrame(() => { drawPending = false; render(); });
+}
+
+function render() {
+  if (!colors) readColors();
+  const cv = el.canvas;
+  const w = el.tl.clientWidth;
+  const h = el.tl.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = `${w}px`; cv.style.height = `${h}px`;
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!state.duration) return;
+
+  const pps = state.pps;
+  const t0 = el.tl.scrollLeft / pps;
+  const xOf = (time) => (time - t0) * pps;
+  const waveTop = RULER_H, waveH = h - RULER_H, mid = waveTop + waveH / 2;
+
+  // 背景・範囲外
+  ctx.fillStyle = colors.bg;
+  ctx.fillRect(0, waveTop, w, waveH);
+  const sx = xOf(state.start), ex = xOf(state.end);
+  ctx.fillStyle = colors.panel;
+  ctx.fillRect(Math.max(0, sx), waveTop, Math.min(w, ex) - Math.max(0, sx), waveH);
+
+  // 波形
+  const p = state.peaks;
+  if (p) {
+    const amp = waveH / 2 - 4;
+    for (let x = 0; x < w; x++) {
+      const ta = t0 + x / pps, tb = t0 + (x + 1) / pps;
+      if (ta >= state.duration) break;
+      let i0 = Math.floor(ta * p.rate), i1 = Math.max(i0 + 1, Math.ceil(tb * p.rate));
+      i1 = Math.min(i1, p.min.length);
+      let lo = 0, hi = 0;
+      for (let i = i0; i < i1; i++) { if (p.min[i] < lo) lo = p.min[i]; if (p.max[i] > hi) hi = p.max[i]; }
+      const inSel = ta >= state.start && ta < state.end;
+      ctx.fillStyle = inSel ? colors.accent : colors.muted;
+      ctx.globalAlpha = inSel ? 0.95 : 0.45;
+      const y0 = mid - hi * amp, y1 = mid - lo * amp;
+      ctx.fillRect(x, y0, 1, Math.max(1, y1 - y0));
+    }
+    ctx.globalAlpha = 1;
+  } else {
+    ctx.strokeStyle = colors.line;
+    ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
+  }
+
+  // 目盛り
+  ctx.fillStyle = colors.panel;
+  ctx.fillRect(0, 0, w, RULER_H);
+  const steps = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
+  const step = steps.find((s) => s * pps >= 70) || 3600;
+  const minor = step / 5;
+  ctx.strokeStyle = colors.line;
+  ctx.fillStyle = colors.muted;
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  const digits = step < 0.1 ? 2 : step < 1 ? 1 : 0;
+  for (let tm = Math.floor(t0 / minor) * minor; tm <= t0 + w / pps; tm += minor) {
+    if (tm < 0) continue;
+    const x = Math.round(xOf(tm)) + 0.5;
+    const major = Math.abs(tm / step - Math.round(tm / step)) < 1e-6;
+    ctx.beginPath(); ctx.moveTo(x, major ? 8 : 15); ctx.lineTo(x, RULER_H); ctx.stroke();
+    if (major) ctx.fillText(fmtTime(tm, digits), x + 3, 8);
+  }
+  ctx.beginPath(); ctx.moveTo(0, RULER_H - 0.5); ctx.lineTo(w, RULER_H - 0.5); ctx.stroke();
+
+  // 選択範囲のハンドル
+  ctx.fillStyle = colors.accent;
+  for (const x of [sx, ex]) {
+    if (x < -10 || x > w + 10) continue;
+    ctx.fillRect(Math.round(x) - 1, waveTop, 2, waveH);
+    ctx.fillRect(Math.round(x) - 5, waveTop, 10, 14);
+    ctx.fillRect(Math.round(x) - 5, h - 14, 10, 14);
+  }
+
+  // 再生位置
+  const px = xOf(playhead());
+  if (px >= 0 && px <= w) {
+    ctx.fillStyle = colors.ink;
+    ctx.fillRect(Math.round(px), 0, 1.5, h);
+    ctx.beginPath(); ctx.moveTo(px - 5, 0); ctx.lineTo(px + 5, 0); ctx.lineTo(px, 7); ctx.fill();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// タイムラインの操作（ドラッグ）
+// ---------------------------------------------------------------------------
+let drag = null;
+el.canvas.addEventListener('pointerdown', (e) => {
+  if (!state.duration || e.button !== 0) return;
+  const rect = el.canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const time = (el.tl.scrollLeft + x) / state.pps;
+  const sx = (state.start * state.pps) - el.tl.scrollLeft;
+  const ex = (state.end * state.pps) - el.tl.scrollLeft;
+  let mode;
+  if (Math.abs(x - sx) <= HANDLE_HIT && Math.abs(x - sx) <= Math.abs(x - ex)) mode = 'start';
+  else if (Math.abs(x - ex) <= HANDLE_HIT) mode = 'end';
+  else if (time > state.start && time < state.end && e.clientY - rect.top > RULER_H) mode = 'move';
+  else mode = 'seek';
+  drag = { mode, x0: x, t0: time, start: state.start, end: state.end, moved: false };
+  el.canvas.setPointerCapture(e.pointerId);
+  if (mode === 'seek') seek(time);
+});
+el.canvas.addEventListener('pointermove', (e) => {
+  const rect = el.canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const time = clamp((el.tl.scrollLeft + x) / state.pps, 0, state.duration);
+  if (!drag) {
+    // カーソルの形でつかめる場所を示す
+    const sx = (state.start * state.pps) - el.tl.scrollLeft, ex = (state.end * state.pps) - el.tl.scrollLeft;
+    const nearEdge = Math.abs(x - sx) <= HANDLE_HIT || Math.abs(x - ex) <= HANDLE_HIT;
+    const inside = time > state.start && time < state.end && e.clientY - rect.top > RULER_H;
+    el.canvas.style.cursor = nearEdge ? 'ew-resize' : inside ? 'grab' : 'text';
+    return;
+  }
+  if (Math.abs(x - drag.x0) > 3) drag.moved = true;
+  if (!drag.moved) return;
+  const dt = time - drag.t0;
+  if (drag.mode === 'start') setRange(snapT(Math.min(time, state.end - MIN_LEN)), state.end, { keep: 'start' });
+  else if (drag.mode === 'end') setRange(state.start, snapT(Math.max(time, state.start + MIN_LEN)), { keep: 'end' });
+  else if (drag.mode === 'move') {
+    const len = drag.end - drag.start;
+    const s = clamp(snapT(drag.start + dt), 0, state.duration - len);
+    setRange(s, s + len);
+  } else if (drag.mode === 'seek' || drag.mode === 'new') {
+    // 範囲外からドラッグ → 新しい範囲を作る
+    drag.mode = 'new';
+    const a = snapT(Math.min(drag.t0, time)), b = snapT(Math.max(drag.t0, time));
+    setRange(a, Math.max(b, a + MIN_LEN));
+  }
+  // 端に近づいたら自動でスクロール
+  const w = el.tl.clientWidth;
+  if (x > w - 20) el.tl.scrollLeft += 12;
+  else if (x < 20) el.tl.scrollLeft -= 12;
+});
+const endDrag = () => { drag = null; };
+el.canvas.addEventListener('pointerup', endDrag);
+el.canvas.addEventListener('pointercancel', endDrag);
+
+// ---------------------------------------------------------------------------
+// キー操作
+// ---------------------------------------------------------------------------
+document.addEventListener('keydown', (e) => {
+  if (!state.duration || el.editor.hidden) return;
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' && document.activeElement.type !== 'checkbox' && document.activeElement.type !== 'range') return;
+  if (tag === 'SELECT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key;
+  if (k === ' ') { e.preventDefault(); togglePlay(); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    e.preventDefault();
+    const d = (e.shiftKey ? 1 : 0.1) * (k === 'ArrowLeft' ? -1 : 1);
+    seek(round2(playhead() + d));
+    followPlayhead();
+  } else if (k === 'i' || k === 'I') el.setStart.click();
+  else if (k === 'o' || k === 'O') el.setEnd.click();
+  else if (k === 'p' || k === 'P') playSelection();
+  else if (k === 'l' || k === 'L') el.loop.checked = !el.loop.checked;
+  else if (k === 'Home') { e.preventDefault(); seek(state.start); }
+  else if (k === 'End') { e.preventDefault(); seek(state.end); }
+});
+
+// ---------------------------------------------------------------------------
+// 書き出し
+// ---------------------------------------------------------------------------
+function setupFormats() {
+  const opts = state.kind === 'video' ? ['mp4', 'mp3', 'wav'] : ['mp3', 'wav'];
+  const keep = opts.includes(el.fmt.value) ? el.fmt.value : opts[0];
+  el.fmt.innerHTML = '';
+  for (const f of opts) {
+    const o = document.createElement('option');
+    o.value = f;
+    o.textContent = t(`trim.fmt.${f}`);
+    el.fmt.appendChild(o);
+  }
+  el.fmt.value = keep;
+  updateExportUI();
+}
+el.fmt.addEventListener('change', updateExportUI);
+
+let exporting = false;
+function updateExportUI() {
+  const f = el.fmt.value;
+  el.qualityField.hidden = f !== 'mp4';
+  el.muteField.hidden = f !== 'mp4';
+  el.abrField.hidden = f !== 'mp3' && !(f === 'mp4' && !el.mute.checked);
+  el.exportBtn.disabled = exporting || !state.duration;
+  el.exportBtn.textContent = t(exporting ? 'trim.exporting' : 'trim.export');
+  el.cancelBtn.hidden = !exporting;
+}
+el.mute.addEventListener('change', updateExportUI);
+
+let lastResultUrl = null;
+el.exportBtn.addEventListener('click', async () => {
+  if (exporting || !state.duration) return;
+  stopPlayback();
+  exporting = true;
+  updateExportUI();
+  const start = state.start, len = round2(state.end - state.start);
+  const fmt = el.fmt.value;
+  const status = (key, vars) => { el.exportStatus.textContent = t(key, vars); };
+  status('trim.preparing');
+  const t0 = performance.now();
+  try {
+    const ff = await loadEngine();
+    const inPath = await mountInput(ff);
+    const out = `/trim.${fmt}`;
+    let codec;
+    if (fmt === 'mp4') {
+      codec = [
+        '-map', '0:v:0', '-map', '0:a?',
+        // x264 は縦横が偶数でないと書き出せないので、奇数なら 1px 削る
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', el.quality.value, '-pix_fmt', 'yuv420p',
+        ...(el.mute.checked ? ['-an'] : ['-c:a', 'aac', '-b:a', el.abr.value]),
+        '-movflags', '+faststart',
+      ];
+    } else if (fmt === 'mp3') codec = ['-vn', '-c:a', 'libmp3lame', '-b:a', el.abr.value];
+    else codec = ['-vn', '-c:a', 'pcm_s16le'];
+    // -ss を入力の前に置き、再エンコードするので指定位置ぴったりから切り出せる
+    const args = ['-hide_banner', '-y', '-ss', start.toFixed(3), ...LOCAL_ONLY, '-i', inPath, '-t', len.toFixed(3),
+      ...codec, '-threads', '1', ...LOCAL_ONLY, out];
+    appendLog(`\n=== trim ${start.toFixed(2)}s + ${len.toFixed(2)}s → ${fmt}\n$ ffmpeg ${args.join(' ')}`);
+    onLogLine = (line) => {
+      const m = line.match(/time=\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      if (!m) return;
+      const done = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+      status('trim.progress', { pct: Math.min(100, Math.round((done / len) * 100)) });
+    };
+    const code = await ff.exec(args);
+    onLogLine = null;
+    if (code !== 0) throw new Error(t('err.ffmpeg', { code }));
+    const data = await ff.readFile(out);
+    await ff.deleteFile(out).catch(() => {});
+    const mime = { mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' }[fmt];
+    const blob = new Blob([data.buffer], { type: mime });
+    if (lastResultUrl) URL.revokeObjectURL(lastResultUrl);
+    lastResultUrl = URL.createObjectURL(blob);
+    const name = `${baseName(state.file.name)}_${start.toFixed(1)}-${(start + len).toFixed(1)}s.${fmt}`;
+    // 書き出したファイルの実際の長さを確認して表示
+    const actual = await mediaDuration(lastResultUrl, fmt === 'mp4' ? 'video' : 'audio');
+    showResult(name, blob.size, actual, ((performance.now() - t0) / 1000).toFixed(1));
+    const a = document.createElement('a');
+    a.href = lastResultUrl; a.download = name; a.click();
+  } catch (e) {
+    if (!cancelled) el.exportStatus.textContent = t('trim.failed', { msg: e?.message || e });
+  } finally {
+    onLogLine = null;
+    exporting = false;
+    cancelled = false;
+    updateExportUI();
+  }
+});
+
+let cancelled = false;
+el.cancelBtn.addEventListener('click', () => {
+  if (!exporting || !ffmpeg) return;
+  cancelled = true;
+  ffmpeg.terminate();   // Worker を止める。次に使うときに読み込み直す
+  ffmpeg = null;
+  state.mounted = false;
+  el.exportStatus.textContent = t('job.cancelled');
+  setEngine('idle', 'trim.engineIdle', 0);
+});
+
+function mediaDuration(url, kind) {
+  return new Promise((resolve) => {
+    const m = document.createElement(kind);
+    const done = (v) => { m.removeAttribute('src'); resolve(v); };
+    m.preload = 'metadata';
+    m.onloadedmetadata = () => done(Number.isFinite(m.duration) ? m.duration : null);
+    m.onerror = () => done(null);
+    setTimeout(() => done(null), 5000);
+    m.src = url;
+  });
+}
+
+function showResult(name, size, actual, sec) {
+  el.exportStatus.innerHTML = '';
+  const msg = document.createElement('span');
+  msg.textContent = t('trim.done', { size: fmtSize(size), sec }) + (actual ? ` ・ ${t('trim.actual', { len: actual.toFixed(2) })}` : '');
+  const a = document.createElement('a');
+  a.className = 'dl-link';
+  a.href = lastResultUrl;
+  a.download = name;
+  a.textContent = `${t('job.download')}: ${name}`;
+  el.exportStatus.append(msg, a);
+}
+
+// ---------------------------------------------------------------------------
+// ファイル選択・ドロップ
+// ---------------------------------------------------------------------------
+el.fileInput.addEventListener('change', () => { openFile(el.fileInput.files[0]); el.fileInput.value = ''; });
+el.openOther.addEventListener('click', () => el.fileInput.click());
+el.drop.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.fileInput.click(); } });
+for (const tp of ['dragenter', 'dragover']) el.drop.addEventListener(tp, (e) => { e.preventDefault(); el.drop.classList.add('over'); });
+for (const tp of ['dragleave', 'drop']) el.drop.addEventListener(tp, () => el.drop.classList.remove('over'));
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => {
+  e.preventDefault();
+  const f = e.dataTransfer?.files?.[0];
+  if (f) openFile(f);
+});
+
+// ---------------------------------------------------------------------------
+// 言語
+// ---------------------------------------------------------------------------
+function refreshLanguage() {
+  applyStatic();
+  document.title = `${t('trim.title')} — ${t('app.name')}`;
+  el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
+  if (state.file) setupFormats();
+  updatePlayButtons();
+  updateExportUI();
+}
+setLang(detectLang(store.get('lang', null)));
+$('langBtn').addEventListener('click', () => {
+  setLang(getLang() === 'ja' ? 'en' : 'ja');
+  store.set('lang', getLang());
+  refreshLanguage();
+});
+refreshLanguage();
+setEngine('idle', 'trim.engineIdle', 0);
