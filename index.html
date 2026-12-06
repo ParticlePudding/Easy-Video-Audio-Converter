@@ -125,6 +125,38 @@
           <label class="field check" data-for="mute">
             <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">音声を削除</span>
           </label>
+          <label class="field" data-for="adjust"><span data-i18n="opt.rotate">回転・反転</span>
+            <select id="optRotate">
+              <option value="none" data-i18n="rotate.none">なし</option>
+              <option value="cw" data-i18n="rotate.cw">右に 90°</option>
+              <option value="ccw" data-i18n="rotate.ccw">左に 90°</option>
+              <option value="r180" data-i18n="rotate.r180">180°</option>
+              <option value="hflip" data-i18n="rotate.hflip">左右反転</option>
+            </select>
+            <span class="hint" data-i18n="opt.rotate.hint">音声だけのファイルでは使われません</span>
+          </label>
+          <label class="field" data-for="adjust"><span data-i18n="opt.speed">再生速度</span>
+            <select id="optSpeed">
+              <option value="0.5">0.5x</option>
+              <option value="0.75">0.75x</option>
+              <option value="1" selected data-i18n="speed.normal">1.0x（標準）</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2.0x</option>
+            </select>
+          </label>
+          <label class="field" data-for="adjust"><span data-i18n="opt.volume">音量</span>
+            <select id="optVolume">
+              <option value="keep" data-i18n="volume.keep">変更しない</option>
+              <option value="norm" data-i18n="volume.norm">自動調整（ノーマライズ）</option>
+              <option value="up" data-i18n="volume.up">音量アップ（+6dB）</option>
+              <option value="down" data-i18n="volume.down">音量ダウン（−6dB）</option>
+            </select>
+          </label>
+          <label class="field check wide" data-for="meta">
+            <input id="optStripMeta" type="checkbox"> <span data-i18n="opt.stripMeta">撮影情報（メタデータ）を削除</span>
+            <span class="hint" data-i18n="opt.stripMeta.hint">撮影日時・位置情報・機種名などを出力に残しません</span>
+          </label>
           <label class="field wide" data-for="custom"><span data-i18n-html="opt.custom_html"></span>
             <input id="optCustom" type="text" value="-i {in} -c:v libx264 -preset veryfast -crf 23 -c:a aac {out}" spellcheck="false">
           </label>

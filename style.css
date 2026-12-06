@@ -103,8 +103,8 @@ h2:not(:first-child) { margin-top: 26px; }
   padding: 8px 14px; color: var(--muted); font-weight: 600; margin-bottom: -1px;
 }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
-.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-/* アイコン＋名前を1行目、説明を2行目に（3列×3行で9枚がちょうど収まる） */
+.cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+/* アイコン＋名前を1行目、説明を2行目に（2列×5行で10枚がちょうど収まる） */
 .card {
   display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "icon title" "desc desc";
   gap: 4px 8px; align-items: center; align-content: start; text-align: left;
@@ -467,3 +467,7 @@ body.trim-page .mem-banner { max-width: 1400px; width: calc(100% - 40px); flex: 
   .trim-file-meta { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 10px; }
   .trim-file-meta span { white-space: normal; }
 }
+
+/* チェックボックス＋説明（説明は次の行に） */
+.field.check { flex-wrap: wrap; }
+.field.check .hint { flex-basis: 100%; margin: -4px 0 0 24px; }

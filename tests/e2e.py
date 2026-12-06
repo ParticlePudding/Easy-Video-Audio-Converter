@@ -1,0 +1,283 @@
+"""変換ページの自動テスト（Playwright + Chromium）
+
+使い方:
+  pip install playwright && playwright install chromium   # 初回のみ
+  python3 -m http.server 8765 --bind 127.0.0.1           # リポジトリのルートで
+  python3 tests/e2e.py                                    # 別のターミナルで
+
+必要なもの: ffmpeg / ffprobe（テスト用の素材作りと、出力の検査に使う）
+"""
+import asyncio, base64, json, os, re, subprocess, sys, tempfile
+from playwright.async_api import async_playwright
+
+URL = os.environ.get('E2E_URL', 'http://127.0.0.1:8765/')
+WORK = tempfile.mkdtemp(prefix='kantan-e2e-')
+results = []
+COUNTER = [0]   # 出力ファイル名の連番
+
+
+def ok(name, cond, detail=''):
+    results.append((name, bool(cond), detail))
+    print(('PASS ' if cond else 'FAIL ') + name + (f'  [{detail}]' if detail else ''), flush=True)
+
+
+def ff(*args):
+    subprocess.run(['ffmpeg', '-loglevel', 'error', '-y', *args], check=True)
+
+
+def probe(path):
+    out = subprocess.run(['ffprobe', '-v', 'error', '-show_format', '-show_streams', '-of', 'json', path],
+                         check=True, capture_output=True, text=True).stdout
+    return json.loads(out)
+
+
+def mean_volume(path):
+    r = subprocess.run(['ffmpeg', '-hide_banner', '-i', path, '-af', 'volumedetect', '-f', 'null', '-'],
+                       capture_output=True, text=True)
+    m = re.search(r'mean_volume: (-?[\d.]+) dB', r.stderr)
+    return float(m.group(1)) if m else None
+
+
+def make_media():
+    m = {}
+    # 奇数解像度・メタデータ付きの動画（12 秒、音声 44.1kHz）
+    m['odd'] = os.path.join(WORK, 'odd.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=641x361:rate=30:duration=12',
+       '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12:sample_rate=44100',
+       '-c:v', 'libx264', '-pix_fmt', 'yuv444p', '-c:a', 'aac', '-shortest',
+       '-metadata', 'title=SECRET-TITLE', '-metadata', 'location=+35.6895+139.6917/', '-metadata', 'comment=SECRET-COMMENT',
+       m['odd'])
+    # 音声なしの動画
+    m['noaudio'] = os.path.join(WORK, 'noaudio.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', m['noaudio'])
+    # 音声だけ（MP3・ジャケット画像付き）
+    cover = os.path.join(WORK, 'cover.png')
+    ff('-f', 'lavfi', '-i', 'color=c=red:s=64x64', '-frames:v', '1', cover)
+    m['mp3'] = os.path.join(WORK, 'song.mp3')
+    ff('-f', 'lavfi', '-i', 'sine=frequency=330:duration=9:sample_rate=44100', '-i', cover,
+       '-map', '0:a', '-map', '1:v', '-c:a', 'libmp3lame', '-b:a', '128k', '-c:v', 'png', '-disposition:v', 'attached_pic',
+       '-id3v2_version', '3', '-metadata', 'title=SECRET-TITLE', m['mp3'])
+    return m
+
+
+PROMPT = {'answer': None}   # prompt に入力する文字列（None なら既定値のまま OK）
+
+
+async def on_dialog(d):
+    if d.type == 'prompt' and PROMPT['answer'] is not None:
+        await d.accept(PROMPT['answer'])
+    else:
+        await d.accept()
+
+
+async def fresh_page(ctx):
+    page = await ctx.new_page()
+    page.on('dialog', lambda d: asyncio.ensure_future(on_dialog(d)))
+    await page.goto(URL + 'index.html')
+    await page.wait_for_selector('#engine[data-state="ready"]', timeout=180000)
+    return page
+
+
+async def convert(page, path, preset, fields=None, tab='quick', expect='done'):
+    """1 ファイルを変換して、出力を保存したパスを返す（失敗なら状態文言）"""
+    if await page.eval_on_selector_all('.job', 'x => x.length'):
+        await page.click('#clearBtn')
+    await page.click(f'.tab[data-tab="{tab}"]')
+    await page.click(f'[data-id="{preset}"]')
+    for sel, val in (fields or {}).items():
+        kind = await page.eval_on_selector(sel, 'e => e.tagName + ":" + e.type')
+        if kind == 'SELECT:select-one':
+            await page.select_option(sel, val)
+        elif kind.endswith('checkbox'):
+            await page.set_checked(sel, bool(val))
+        else:
+            await page.fill(sel, str(val))
+    await page.set_input_files('#fileInput', path)
+    await page.click('#runBtn')
+    await page.wait_for_function("document.querySelector('.job') && ['done','error'].includes(document.querySelector('.job').dataset.state)", timeout=300000)
+    state = await page.eval_on_selector('.job', 'e => e.dataset.state')
+    status = await page.eval_on_selector('.job .job-status', 'e => e.textContent')
+    if state != 'done':
+        return None, status
+    name = await page.eval_on_selector('.job a.dl', 'e => e.download')
+    b64 = await page.evaluate("""async () => {
+      const r = await fetch(document.querySelector('.job a.dl').href);
+      const u = new Uint8Array(await r.arrayBuffer());
+      let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+      return btoa(s);
+    }""")
+    COUNTER[0] += 1
+    out = os.path.join(WORK, f'out-{COUNTER[0]}-{name}')
+    with open(out, 'wb') as f:
+        f.write(base64.b64decode(b64))
+    return out, status
+
+
+def streams(info, kind):
+    return [s for s in info['streams'] if s['codec_type'] == kind and not s.get('disposition', {}).get('attached_pic')]
+
+
+async def main():
+    media = make_media()
+    async with async_playwright() as p:
+        b = await p.chromium.launch()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+
+        # --- 画面 -------------------------------------------------------------
+        n = await page.eval_on_selector_all('#quickList .card', 'x => x.length')
+        ok('よく使うカードは 10 枚', n == 10, n)
+        await page.click('[data-id="q-adjust"]')
+        vis = await page.evaluate("['optRotate','optSpeed','optVolume','optStripMeta','optStart'].map(id => !document.getElementById(id).closest('.field').hidden)")
+        ok('調整プリセットで 回転・速度・音量・メタデータ・範囲 を表示', all(vis), vis)
+        await page.click('[data-id="q-sns"]')
+        ok('SNS投稿用ではメタデータ削除が初期オン', await page.is_checked('#optStripMeta'))
+        await page.click('[data-id="q-mp4"]')
+        ok('MP4に変換ではメタデータ削除が初期オフ', not await page.is_checked('#optStripMeta'))
+        await page.click('.tab[data-tab="format"]')
+        await page.click('[data-id="custom"]')
+        ok('カスタムではメタデータ削除を出さない', await page.evaluate("document.getElementById('optStripMeta').closest('.field').hidden"))
+        await page.click('.tab[data-tab="quick"]')
+
+        # --- 動画・音声を調整する --------------------------------------------
+        out, st = await convert(page, media['odd'], 'q-adjust', {'#optRotate': 'cw'})
+        info = probe(out) if out else None
+        v = streams(info, 'video')[0] if info else {}
+        ok('右90°：奇数解像度 641x361 → 偶数の 360x640', out and (v.get('width'), v.get('height')) == (360, 640), (v.get('width'), v.get('height'), st))
+        ok('出力は MP4（H.264 + AAC）', out and out.endswith('.mp4') and v.get('codec_name') == 'h264'
+           and streams(info, 'audio')[0]['codec_name'] == 'aac', st)
+
+        for rot, size in (('ccw', (360, 640)), ('r180', (640, 360)), ('hflip', (640, 360))):
+            out, st = await convert(page, media['odd'], 'q-adjust', {'#optRotate': rot, '#optStart': '', '#optEnd': '3'})
+            v = streams(probe(out), 'video')[0] if out else {}
+            ok(f'回転 {rot} → {size}', out and (v.get('width'), v.get('height')) == size, (v.get('width'), v.get('height'), st))
+
+        out, st = await convert(page, media['odd'], 'q-adjust', {'#optRotate': 'none', '#optStart': '2', '#optEnd': '8', '#optSpeed': '2'})
+        d = float(probe(out)['format']['duration']) if out else 0
+        ok('2.0x：範囲 6 秒 → 約 3 秒', out and abs(d - 3) < 0.35, f'{d:.2f}s {st}')
+        out, st = await convert(page, media['odd'], 'q-adjust', {'#optStart': '2', '#optEnd': '5', '#optSpeed': '0.5'})
+        d = float(probe(out)['format']['duration']) if out else 0
+        ok('0.5x：範囲 3 秒 → 約 6 秒（範囲は入力側で切る）', out and abs(d - 6) < 0.35, f'{d:.2f}s {st}')
+
+        base, _ = await convert(page, media['odd'], 'q-adjust', {'#optStart': '', '#optEnd': '', '#optSpeed': '1', '#optVolume': 'keep'})
+        up, st1 = await convert(page, media['odd'], 'q-adjust', {'#optVolume': 'up'})
+        down, st2 = await convert(page, media['odd'], 'q-adjust', {'#optVolume': 'down'})
+        mb, mu, md = mean_volume(base), mean_volume(up) if up else None, mean_volume(down) if down else None
+        ok('音量アップ ≈ +6dB', mu is not None and 5 < mu - mb < 7, f'{mb} → {mu}')
+        ok('音量ダウン ≈ −6dB', md is not None and 5 < mb - md < 7, f'{mb} → {md}')
+        out, st = await convert(page, media['odd'], 'q-adjust', {'#optVolume': 'norm'})
+        a = streams(probe(out), 'audio')[0] if out else {}
+        ok('ノーマライズ：成功し、周波数は元の 44.1kHz', out and a.get('sample_rate') == '44100', (a.get('sample_rate'), st))
+
+        out, st = await convert(page, media['mp3'], 'q-adjust', {'#optRotate': 'cw', '#optSpeed': '1.5', '#optVolume': 'norm'})
+        info = probe(out) if out else None
+        ok('音声のみ（ジャケット付き MP3）＋回転指定 → MP3・映像なし', out and out.endswith('.mp3') and not streams(info, 'video')
+           and info['streams'][0]['codec_name'] == 'mp3', st)
+        d = float(info['format']['duration']) if info else 0
+        ok('音声のみ 1.5x：9 秒 → 約 6 秒', info and abs(d - 6) < 0.35, f'{d:.2f}s')
+
+        out, st = await convert(page, media['noaudio'], 'q-adjust', {'#optRotate': 'none', '#optSpeed': '2', '#optVolume': 'norm'})
+        info = probe(out) if out else None
+        ok('音声なし動画に 速度＋ノーマライズ → エラーにならず音声なしで出力', out and not streams(info, 'audio'), st)
+        d = float(info['format']['duration']) if info else 0
+        ok('音声なし動画 2.0x：6 秒 → 約 3 秒', info and abs(d - 3) < 0.35, f'{d:.2f}s')
+
+        # --- メタデータ削除 ---------------------------------------------------
+        def tags(path):
+            i = probe(path)
+            t = dict(i['format'].get('tags', {}))
+            for s in i['streams']:
+                t.update({f's.{k}': v for k, v in s.get('tags', {}).items()})
+            return json.dumps(t, ensure_ascii=False)
+        await page.click('.tab[data-tab="quick"]')
+        out, st = await convert(page, media['odd'], 'q-mp4', {'#optStripMeta': False, '#optStart': '', '#optEnd': '2'})
+        ok('メタデータ削除オフ：タイトル等が残る', out and 'SECRET-TITLE' in tags(out), st)
+        out, st = await convert(page, media['odd'], 'q-mp4', {'#optStripMeta': True})
+        tg = tags(out) if out else ''
+        ok('メタデータ削除オン（MP4）：タイトル・位置・コメントが消える', out and 'SECRET' not in tg and '+35.6895' not in tg, tg[:120])
+        out, st = await convert(page, media['odd'], 'q-sns', {'#optEnd': '2'})
+        ok('SNS投稿用（初期オン）：メタデータが消える', out and 'SECRET' not in tags(out), st)
+        out, st = await convert(page, media['mp3'], 'q-mp3', {'#optStripMeta': True, '#optEnd': ''})
+        ok('メタデータ削除オン（MP3）：タイトルが消える', out and 'SECRET' not in tags(out), st)
+        out, st = await convert(page, media['odd'], 'q-adjust', {'#optStripMeta': True, '#optVolume': 'keep', '#optSpeed': '1', '#optEnd': '2'})
+        ok('メタデータ削除オン（調整）：タイトルが消える', out and 'SECRET' not in tags(out), st)
+        out, st = await convert(page, media['odd'], 'remux', {'#optStripMeta': True, '#optEnd': ''}, tab='format')
+        ok('メタデータ削除オン（MP4 に詰め替え）：タイトルが消える', out and 'SECRET' not in tags(out), st)
+        log = await page.eval_on_selector('#log', 'e => e.textContent')
+        ok('ログの ffmpeg 引数に -map_metadata -1', '-map_metadata -1' in log)
+
+        # --- 既存プリセットの回帰 ------------------------------------------------
+        await page.click('.tab[data-tab="quick"]')
+        for pid, ext in (('q-mp4', '.mp4'), ('q-mp3', '.mp3'), ('q-light', '.mp4'), ('q-still', '.png')):
+            out, st = await convert(page, media['odd'], pid, {'#optStripMeta': False, '#optStart': '1', '#optEnd': '3'})
+            ok(f'既存 {pid} が変換できる', out and out.endswith(ext), st)
+
+        # --- マイプリセット：保存・読み込みの検証 -------------------------------
+        imp = {
+            'format': 'kantan-henkan-presets', 'version': 1,
+            'presets': [
+                {'name': 'ok-adjust', 'preset': 'q-adjust',
+                 'options': {'rotate': 'hflip', 'speed': '1.25', 'volume': 'norm', 'stripMeta': True}},
+                {'name': 'bad-values', 'preset': 'q-adjust',
+                 'options': {'rotate': 'transpose=1,movie=x', 'speed': '3', 'volume': 'volume=99dB', 'stripMeta': 'yes'}},
+                {'name': 'proto', 'preset': 'q-adjust', 'options': {'rotate': '__proto__', 'speed': 2, 'volume': 'toString'}},
+            ],
+        }
+        path = os.path.join(WORK, 'imp.json')
+        with open(path, 'w') as f:
+            json.dump(imp, f)
+        await page.click('.tab[data-tab="my"]')
+        await page.set_input_files('#importInput', path)
+        await page.wait_for_timeout(500)
+        stored = await page.evaluate("JSON.parse(localStorage.getItem('kantan-henkan.mypresets'))")
+        by = {m['name']: m['options'] for m in stored}
+        ok('インポート：正しい値はそのまま保存', by.get('ok-adjust') == {'rotate': 'hflip', 'speed': '1.25', 'volume': 'norm', 'stripMeta': True}, by.get('ok-adjust'))
+        ok('インポート：不正な値は捨てる', by.get('bad-values') == {}, by.get('bad-values'))
+        ok('インポート：__proto__ などは捨て、数値 2 は "2" に正規化', by.get('proto') == {'speed': '2'}, by.get('proto'))
+        await page.click('.my-item:has-text("ok-adjust") .my-apply')
+        vals = await page.evaluate("[optRotate.value, optSpeed.value, optVolume.value, optStripMeta.checked]")
+        ok('マイプリセットを選ぶと値が復元される', vals == ['hflip', '1.25', 'norm', True], vals)
+
+        # 保存（UI から）
+        await page.click('.tab[data-tab="quick"]')
+        await page.click('[data-id="q-adjust"]')
+        await page.select_option('#optRotate', 'ccw'); await page.select_option('#optSpeed', '0.75')
+        await page.select_option('#optVolume', 'down'); await page.set_checked('#optStripMeta', True)
+        PROMPT['answer'] = 'saved-adjust'
+        await page.click('#saveMyBtn')
+        await page.wait_for_timeout(300)
+        stored = await page.evaluate("JSON.parse(localStorage.getItem('kantan-henkan.mypresets'))")
+        sv = next((m for m in stored if m['name'] == 'saved-adjust'), None)
+        ok('UI から保存：新しいキーも保存される', sv and sv['options'].get('rotate') == 'ccw' and sv['options'].get('speed') == '0.75'
+           and sv['options'].get('volume') == 'down' and sv['options'].get('stripMeta') is True, sv and sv['options'])
+
+        # 起動時：保存状態・マイプリセットに不正値が入っていても弾く
+        await page.evaluate("""() => {
+          localStorage.setItem('kantan-henkan.state', JSON.stringify({ selection: { preset: 'q-adjust', my: null }, tab: 'quick',
+            fields: { rotate: 'evil', speed: '9', volume: 'x', stripMeta: 'true', start: '1' } }));
+          localStorage.setItem('kantan-henkan.mypresets', JSON.stringify([{ id: 'a', name: 'tampered', preset: 'q-adjust',
+            options: { rotate: 'cw;rm', speed: 'NaN', volume: 'up', stripMeta: 1 } }]));
+        }""")
+        await page.reload()
+        await page.wait_for_selector('#engine[data-state="ready"]', timeout=180000)
+        vals = await page.evaluate("[optRotate.value, optSpeed.value, optVolume.value, optStripMeta.checked, optStart.value]")
+        ok('起動時：保存状態の不正値は初期値のまま（正しい値だけ反映）', vals == ['none', '1', 'keep', False, '1'], vals)
+        stored = await page.evaluate("JSON.parse(localStorage.getItem('kantan-henkan.mypresets'))")
+        await page.click('.tab[data-tab="my"]')
+        await page.click('.my-item:has-text("tampered") .my-apply')
+        vals = await page.evaluate("[optRotate.value, optSpeed.value, optVolume.value, optStripMeta.checked]")
+        ok('起動時：マイプリセットの不正値は捨て、正しい値（volume=up）だけ使う', vals == ['none', '1', 'up', False], vals)
+
+        # --- 英語表示 ---------------------------------------------------------
+        await page.click('#langBtn')
+        label = await page.eval_on_selector('[data-id="q-adjust"] b', 'e => e.textContent')
+        opts = await page.eval_on_selector_all('#optVolume option', 'x => x.map(o => o.textContent)')
+        ok('英語：カード名と選択肢が英語になる', label == 'Adjust video & audio' and opts[1] == 'Auto level (normalize)', (label, opts))
+        await b.close()
+
+    failed = [r for r in results if not r[1]]
+    print(f'\n{len(results) - len(failed)} / {len(results)} passed')
+    sys.exit(1 if failed else 0)
+
+
+asyncio.run(main())

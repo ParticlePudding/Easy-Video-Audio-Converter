@@ -57,7 +57,7 @@ const QUICK = [
   },
   {
     id: 'q-sns', icon: '📱', label: '@q-sns.label', desc: '@q-sns.desc',
-    ext: 'mp4', mime: 'video/mp4', opts: ['trim'],
+    ext: 'mp4', mime: 'video/mp4', opts: ['trim'], defaults: { stripMeta: true },
     args: () => ['-vf', `${fitBox(1920)},fps=30`, ...x264(23), '-profile:v', 'high', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-movflags', '+faststart'],
   },
   {
@@ -81,6 +81,41 @@ const QUICK = [
     args: (o) => [...vf(widthFilter(o)), '-frames:v', '1', '-c:v', 'libwebp', '-quality', '80'],
   },
 ];
+
+// --- 動画・音声を調整する -------------------------------------------------------
+const ROTATE_FILTERS = { none: [], cw: ['transpose=1'], ccw: ['transpose=2'], r180: ['transpose=2', 'transpose=2'], hflip: ['hflip'] };
+const SPEED_VALUES = ['1', '0.5', '0.75', '1.25', '1.5', '2'];
+const VOLUME_FILTERS = { keep: [], norm: ['loudnorm=I=-16:TP=-1.5:LRA=11'], up: ['volume=6dB'], down: ['volume=-6dB'] };
+
+const ADJUST = {
+  id: 'q-adjust', icon: '🎚️', label: '@q-adjust.label', desc: '@q-adjust.desc',
+  ext: null, mime: '', opts: ['trim', 'adjust'], needsDuration: true,
+  // 速度を変えると出力の長さが変わるので、範囲（-t）は入力側で切る
+  inputTrim: true,
+  // 映像があれば MP4、音声だけなら MP3
+  outExt: (o, info) => (info.hasVideo ? 'mp4' : 'mp3'),
+  args: (o, info) => {
+    if (!info.hasVideo && !info.hasAudio) throw new LocalizedError('err.noStream');
+    const speed = Number(o.speed) || 1;
+    // 映像：回転・反転 → 速度 → 偶数サイズ化（回転で縦横が入れ替わった後に揃える）
+    const vfs = [...(ROTATE_FILTERS[o.rotate] || []), ...(speed !== 1 ? [`setpts=PTS/${speed}`] : []), EVEN];
+    // 音声：速度（0.5〜2.0 倍は atempo 1 段でよい）→ 音量
+    const afs = [...(speed !== 1 ? [`atempo=${speed}`] : []), ...(VOLUME_FILTERS[o.volume] || [])];
+    // loudnorm は内部で 192kHz に上げるので、元の周波数（48kHz 以下）に戻す
+    const ar = o.volume === 'norm' ? ['-ar', String(Math.min(48000, info.sampleRate || 48000))] : [];
+    const audioOut = (codec) => [...(afs.length ? ['-af', afs.join(',')] : []), ...ar, '-c:a', codec, '-b:a', '192k'];
+    if (info.hasVideo) {
+      return [
+        '-map', '0:v:0', ...(info.hasAudio ? ['-map', '0:a:0'] : []),
+        '-vf', vfs.join(','), ...x264(23),
+        ...(info.hasAudio ? audioOut('aac') : ['-an']),
+        '-movflags', '+faststart',
+      ];
+    }
+    // 音声のみ：映像フィルタは付けない（ジャケット画像も出力しない）
+    return ['-vn', ...audioOut('libmp3lame')];
+  },
+};
 
 // --- 分割 ---------------------------------------------------------------------
 const MAX_PARTS = 500;
@@ -201,8 +236,10 @@ const FORMATS = [
   { id: 'custom', group: '@group.custom', label: '@custom.label', sub: '@custom.sub', ext: null, mime: '', opts: ['custom'], args: null },
 ];
 
-QUICK.splice(1, 0, SPLIT);   // 「MP4に変換」の次に表示
+QUICK.splice(1, 0, SPLIT, ADJUST);   // 「MP4に変換」の次に表示
 const ALL = [...QUICK, ...FORMATS];
+// 「撮影情報（メタデータ）を削除」はカスタム以外のすべてで使える
+for (const p of ALL) if (p.id !== 'custom') p.opts.push('meta');
 const PRESET_INDEX = Object.fromEntries(ALL.map((p) => [p.id, p]));
 const byId = (id) => (typeof id === 'string' && own(PRESET_INDEX, id) ? PRESET_INDEX[id] : undefined);
 
@@ -224,6 +261,7 @@ const FIELDS = {
   start: $('optStart'), end: $('optEnd'), width: $('optWidth'), crf: $('optCrf'), fps: $('optFps'),
   abr: $('optAbr'), mute: $('optMute'), target: $('optTarget'), custom: $('optCustom'), customExt: $('optCustomExt'),
   splitBy: $('optSplitBy'), splitTime: $('optSplitTime'), splitCount: $('optSplitCount'), splitExact: $('optSplitExact'),
+  rotate: $('optRotate'), speed: $('optSpeed'), volume: $('optVolume'), stripMeta: $('optStripMeta'),
 };
 const FIELD_DEFAULTS = {};
 for (const [k, input] of Object.entries(FIELDS)) {
@@ -350,7 +388,8 @@ for (const tb of el.tabs) tb.addEventListener('click', () => showTab(tb.dataset.
 function select(presetId, myId, applyDefaults) {
   const p = byId(presetId) || QUICK[0];
   selection = { preset: p.id, my: myId };
-  if (applyDefaults && p.defaults) setFieldValues(p.defaults);
+  // プリセットを選び直したら、メタデータ削除はそのプリセットの初期値（SNS投稿用だけオン）に戻す
+  if (applyDefaults) setFieldValues({ stripMeta: false, ...p.defaults });
   updateSelectionUI();
   saveState();
 }
@@ -407,7 +446,10 @@ const cleanName = (s) => String(s ?? '').replace(CONTROL_CHARS_G, '').trim().sli
 // オプション値を 1 つ検証。正しければ正規化した値、不正なら undefined
 function cleanOption(k, v) {
   switch (k) {
-    case 'mute': case 'splitExact': return typeof v === 'boolean' ? v : undefined;
+    case 'mute': case 'splitExact': case 'stripMeta': return typeof v === 'boolean' ? v : undefined;
+    case 'rotate': return typeof v === 'string' && own(ROTATE_FILTERS, v) ? v : undefined;
+    case 'speed': return SPEED_VALUES.includes(String(v)) ? String(v) : undefined;
+    case 'volume': return typeof v === 'string' && own(VOLUME_FILTERS, v) ? v : undefined;
     case 'splitBy': return v === 'time' || v === 'count' ? v : undefined;
     case 'splitTime': { const s = String(v).trim(); return TIME_RE.test(s) ? s : undefined; }
     case 'splitCount': return intIn(v, 2, 100) ? String(v) : undefined;
@@ -790,6 +832,10 @@ function readOptions() {
     splitTime: (() => { try { return parseTime(f.splitTime); } catch { return null; } })(),
     splitCount: Math.min(100, Math.max(2, Math.round(Number(f.splitCount)) || 2)),
     splitExact: f.splitExact,
+    rotate: own(ROTATE_FILTERS, f.rotate) ? f.rotate : 'none',
+    speed: SPEED_VALUES.includes(f.speed) ? f.speed : '1',
+    volume: own(VOLUME_FILTERS, f.volume) ? f.volume : 'keep',
+    stripMeta: f.stripMeta,
     // カスタム引数・拡張子は開始時の値で固定する（実行中に欄を書き換えても影響しない）
     custom: f.custom,
     customExt: f.customExt,
@@ -877,11 +923,14 @@ function buildCommand(p, o, inPath, outPath, info) {
   if (useTrim && o.start != null) pre.push('-ss', String(o.start));
   const dur = useTrim && o.end != null ? o.end - (o.start || 0) : null;
   if (dur != null && dur <= 0) throw new LocalizedError('err.endBeforeStart');
+  const limit = dur != null ? ['-t', String(dur)] : [];
   return [
     '-hide_banner', '-y',
-    ...pre, ...LOCAL_ONLY, '-i', inPath,
-    ...(dur != null ? ['-t', String(dur)] : []),
+    ...pre, ...(p.inputTrim ? limit : []), ...LOCAL_ONLY, '-i', inPath,
+    ...(p.inputTrim ? [] : limit),
     ...p.args(o, info),
+    // 撮影日時・位置情報・機種名などを書き出さない
+    ...(p.opts.includes('meta') && o.stripMeta ? ['-map_metadata', '-1'] : []),
     // シングルスレッド版 core ではエンコーダのスレッド自動設定でクラッシュすることがあるため固定
     '-threads', '1',
     ...LOCAL_ONLY,
@@ -1061,8 +1110,11 @@ async function probeInfo(ff, inPath) {
   if (!m) throw new LocalizedError('err.duration');
   const duration = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
   // MP3 のジャケット画像など（attached pic）は映像として数えない
-  const hasVideo = text.split('\n').some((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
-  return { duration, hasVideo };
+  const lines = text.split('\n');
+  const hasVideo = lines.some((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
+  const audioLine = lines.find((l) => /Stream #\d+:\d+.*: Audio:/.test(l));
+  const sampleRate = Number(audioLine?.match(/(\d+) Hz/)?.[1]) || null;
+  return { duration, hasVideo, hasAudio: !!audioLine, sampleRate };
 }
 
 async function runJob(job, p, o) {
@@ -1095,6 +1147,8 @@ async function runJob(job, p, o) {
       if (to - from <= 0) throw new LocalizedError('err.startBeyond', { dur: probe.duration.toFixed(1) });
       info.duration = to - from;
       info.hasVideo = probe.hasVideo;
+      info.hasAudio = probe.hasAudio;
+      info.sampleRate = probe.sampleRate;
     }
     if (p.outExt) ext = p.outExt(o, info, job.file.name);
     if (p.multi) {
@@ -1141,7 +1195,7 @@ async function runJob(job, p, o) {
       return;
     }
     const data = await ff.readFile(outPath);
-    const mime = p.mime || 'application/octet-stream';
+    const mime = p.mime || MIME_BY_EXT[ext] || 'application/octet-stream';
     let blob = new Blob([data.buffer], { type: p.ffExt ? `image/${p.ffExt}` : mime });
     if (p.post) blob = await p.post(blob);
     job.url = URL.createObjectURL(blob);
