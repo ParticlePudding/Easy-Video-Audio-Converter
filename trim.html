@@ -27,7 +27,7 @@
         <summary data-i18n="log">ffmpeg ログ</summary>
         <pre id="log"></pre>
       </details>
-      <a class="navlink subtle" href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a>
+      <a class="navlink subtle head-license" href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a>
       <div id="engine" class="engine" data-state="idle">
         <span class="dot"></span><span id="engineText"></span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -47,9 +47,10 @@
 
     <div id="editor" class="trim-editor" hidden>
       <div class="trim-file">
-        <b id="fileName"></b><span id="fileMeta" class="muted"></span>
+        <b id="fileName"></b>
+        <span class="trim-file-meta"><span id="fileMeta" class="muted"></span>
         <span id="fpsInfo" class="muted frame-only" hidden></span>
-        <span id="fileWarn" class="file-warn" hidden></span>
+        <span id="fileWarn" class="file-warn" hidden></span></span>
         <button type="button" id="openOther" class="ghost small" data-i18n="trim.openOther">別のファイルを開く</button>
       </div>
 
@@ -180,6 +181,7 @@
         </div>
       </div>
     </div>
+    <p class="trim-foot"><a href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a></p>
   </main>
 
   <script type="module" src="trim.js"></script>

@@ -563,6 +563,8 @@ function setEngine(state, key, ratio, vars = {}) {
   engineStatus = { key, vars };
   el.engine.dataset.state = state;
   el.engineText.textContent = t(key, vars);
+  // 未読込の短い表示には、詳しい説明をツールチップで添える
+  el.engine.title = key.endsWith('ngineIdle') || key === 'engine.idle' ? t(`${key}Long`) : '';
   if (ratio != null) el.engineBar.style.width = `${Math.round(ratio * 100)}%`;
 }
 
@@ -753,10 +755,12 @@ el.clear.addEventListener('click', () => {
 });
 
 function updateRunButton() {
-  const pending = jobs.some((j) => j.state === 'pending');
-  el.run.disabled = running || !pending || !!loading || !ffmpeg?.loaded;
-  el.run.textContent = running ? t('btn.running') : t('btn.run');
+  const n = jobs.filter((j) => j.state === 'pending').length;
+  el.run.disabled = running || !n || !!loading || !ffmpeg?.loaded;
+  // 件数を出して、ファイルが入ったことをキューまでスクロールしなくても分かるようにする
+  el.run.textContent = running ? t('btn.running') : n === 1 ? t('btn.runOne') : n > 1 ? t('btn.runN', { n }) : t('btn.run');
   el.cancel.hidden = !running;
+  el.clear.disabled = !jobs.length;
 }
 
 // ---------------------------------------------------------------------------
@@ -995,6 +999,7 @@ function renderPreview(job, box) {
   else if (type.startsWith('image/')) { media = document.createElement('img'); media.alt = job.file.name; }
   if (!media) return;
   job.previewUrl ||= URL.createObjectURL(job.file);
+  box.appendChild(previewLabel('preview.original'));
   media.className = 'preview';
   media.src = job.previewUrl;
   // ブラウザが再生できない形式（MKV や一部の HEVC など）は、その旨を表示
@@ -1232,8 +1237,17 @@ function showResult(job, outName, mime) {
   if (media) {
     media.className = 'preview';
     media.src = job.url;
-    job.li.appendChild(media);
+    job.li.append(previewLabel('preview.result'), media);
   }
+}
+
+// プレビューの上に付ける「元のファイル」「変換後」の見出し（元と結果が並んでも見分けられるように）
+function previewLabel(key) {
+  const p = document.createElement('p');
+  p.className = 'preview-label';
+  p.dataset.i18n = key;
+  p.textContent = t(key);
+  return p;
 }
 
 el.run.addEventListener('click', async () => {
@@ -1311,6 +1325,7 @@ function refreshLanguage() {
   renderFormats();
   renderMy();               // updateSelectionUI も呼ばれる
   el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
+  el.engine.title = el.engine.title ? t(`${engineStatus.key}Long`) : '';
   for (const j of jobs) { renderJobStatus(j); renderJobWarn(j); }
   renderMemBanner();
   updateRunButton();

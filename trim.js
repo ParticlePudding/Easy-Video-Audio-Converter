@@ -19,6 +19,8 @@ const el = {
   qualityField: $('qualityField'), abrField: $('abrField'), muteField: $('muteField'),
   exportBtn: $('exportBtn'), cancelBtn: $('cancelBtn'), exportStatus: $('exportStatus'), log: $('log'),
 };
+// 指で操作する端末では「クリック」ではなく「タップ」と案内する
+if (matchMedia('(pointer: coarse)').matches) document.querySelector('.trim-drop .drop-main').dataset.i18n = 'trim.dropTouch';
 
 const store = {
   get(key, fallback) { try { const v = localStorage.getItem(`kantan-henkan.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
@@ -41,7 +43,7 @@ const maxPps = () => Math.min(MAX_PPS_BASE, 15_000_000 / Math.max(1, state.durat
 
 const state = {
   file: null, url: null, kind: null, media: null, canPlay: true,
-  duration: 0, peaks: null,
+  duration: 0, peaks: null, waveGain: 1,
   start: 0, end: 0,
   pps: 100, minPps: 10,
   selPlaying: false,
@@ -108,6 +110,8 @@ function setEngine(st, key, ratio, vars = {}) {
   engineStatus = { key, vars };
   el.engine.dataset.state = st;
   el.engineText.textContent = t(key, vars);
+  // 未読込の短い表示には、詳しい説明をツールチップで添える
+  el.engine.title = key.endsWith('ngineIdle') || key === 'engine.idle' ? t(`${key}Long`) : '';
   if (ratio != null) el.engineBar.style.width = `${Math.round(ratio * 100)}%`;
 }
 
@@ -273,6 +277,7 @@ async function openFile(file) {
   if (state.file !== file) return;   // 途中で別のファイルが開かれた
   if (!state.canPlay) { el.video.hidden = true; el.noPlay.hidden = false; }
   state.peaks = wave?.peaks || null;
+  state.waveGain = waveGain(state.peaks);
   state.duration = mediaDur || wave?.duration || (await probeDuration().catch(() => 0));
   if (!state.peaks) {
     el.waveNote.hidden = false;
@@ -306,6 +311,14 @@ async function openFile(file) {
 // ---------------------------------------------------------------------------
 // 波形データ（min / max のピーク列）
 // ---------------------------------------------------------------------------
+// 小さい音でも形が見えるよう、いちばん大きい山が高さの 9 割になるまで拡大する（最大 8 倍）
+function waveGain(p) {
+  if (!p) return 1;
+  let m = 0;
+  for (let i = 0; i < p.min.length; i++) m = Math.max(m, -p.min[i], p.max[i]);
+  return m > 0 ? Math.min(8, Math.max(1, 0.9 / m)) : 1;
+}
+
 function peaksFromSamples(channels, rate) {
   const step = Math.max(1, Math.round(rate / PEAK_RATE));
   const len = channels[0].length;
@@ -672,7 +685,7 @@ function render() {
   // 波形
   const p = state.peaks;
   if (p) {
-    const amp = waveH / 2 - 4;
+    const amp = (waveH / 2 - 4) * (state.waveGain || 1);
     for (let x = 0; x < w; x++) {
       const ta = t0 + x / pps, tb = t0 + (x + 1) / pps;
       if (ta >= state.duration) break;
@@ -1020,6 +1033,7 @@ function refreshLanguage() {
   document.querySelector('meta[name="description"]')?.setAttribute('content', t('trim.description'));
   renderStatus();
   el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
+  el.engine.title = el.engine.title ? t(`${engineStatus.key}Long`) : '';
   if (state.file) { setupFormats(); showFrameUI(); }
   renderFileWarn();
   renderMemBanner();
