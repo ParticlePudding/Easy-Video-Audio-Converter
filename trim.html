@@ -75,10 +75,11 @@
             </label>
             <label class="field" id="qualityField"><span data-i18n="trim.quality">画質</span>
               <select id="quality">
-                <option value="18" data-i18n="trim.qHigh">高画質</option>
-                <option value="23" selected data-i18n="trim.qStd">標準</option>
-                <option value="28" data-i18n="trim.qLow">軽量</option>
+                <option value="18" data-i18n="trim.qHigh">高画質（CRF 18・ほぼ劣化なし）</option>
+                <option value="23" selected data-i18n="trim.qStd">標準（CRF 23）</option>
+                <option value="28" data-i18n="trim.qLow">軽量（CRF 28・小さめ）</option>
               </select>
+              <span class="hint" data-i18n="trim.quality.hint">解像度・フレームレートは元のまま。H.264 で再エンコードします（CRF は小さいほど高画質・大きいファイル）</span>
             </label>
           </div>
           <div class="trim-export-row">

@@ -471,3 +471,7 @@ body.trim-page .mem-banner { max-width: 1400px; width: calc(100% - 40px); flex: 
 /* チェックボックス＋説明（説明は次の行に） */
 .field.check { flex-wrap: wrap; }
 .field.check .hint { flex-basis: 100%; margin: -4px 0 0 24px; }
+
+/* 画質は選択肢の説明が長いので横幅いっぱいに */
+#qualityField { grid-column: 1 / -1; }
+#qualityField .hint { color: var(--muted); line-height: 1.4; }
