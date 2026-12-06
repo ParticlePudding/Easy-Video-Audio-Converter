@@ -355,6 +355,7 @@ function syncInputs() {
   put(el.lenIn, len.toFixed(d));
   el.startIn.max = el.endIn.max = el.lenIn.max = state.duration.toFixed(d);
   el.lenBig.textContent = len.toFixed(2);
+  $('lenMini').textContent = len.toFixed(2);
   if (state.fps) {
     const sf = boundaryFrame(state.start), ef = boundaryFrame(state.end);
     put(el.startF, sf);
@@ -362,6 +363,7 @@ function syncInputs() {
     put(el.lenF, ef - sf);
     el.startF.max = el.endF.max = el.lenF.max = String(Math.floor(state.duration * state.fps + 1e-6));
     el.lenFramesBig.textContent = String(ef - sf);
+    $('lenMiniF').textContent = String(ef - sf);
   }
 }
 
@@ -557,6 +559,7 @@ function followPlayhead() {
 
 const RULER_H = 22;
 const HANDLE_HIT = 10;
+const HANDLE_HIT_TOUCH = 24;   // 指で操作するときは、ハンドルをつかめる範囲を広くする
 let colors = null;
 function readColors() {
   const cs = getComputedStyle(document.documentElement);
@@ -684,13 +687,17 @@ el.canvas.addEventListener('pointerdown', (e) => {
   const time = (el.tl.scrollLeft + x) / state.pps;
   const sx = (state.start * state.pps) - el.tl.scrollLeft;
   const ex = (state.end * state.pps) - el.tl.scrollLeft;
+  const touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+  const hit = touch ? HANDLE_HIT_TOUCH : HANDLE_HIT;
   let mode;
-  if (Math.abs(x - sx) <= HANDLE_HIT && Math.abs(x - sx) <= Math.abs(x - ex)) mode = 'start';
-  else if (Math.abs(x - ex) <= HANDLE_HIT) mode = 'end';
+  if (Math.abs(x - sx) <= hit && Math.abs(x - sx) <= Math.abs(x - ex)) mode = 'start';
+  else if (Math.abs(x - ex) <= hit) mode = 'end';
+  // 指の操作：ハンドル以外はスワイプでタイムラインをスクロール、タップで再生位置を移動
+  else if (touch) mode = 'pan';
   else if (time > state.start && time < state.end && e.clientY - rect.top > RULER_H) mode = 'move';
   else mode = 'seek';
-  drag = { mode, x0: x, t0: time, start: state.start, end: state.end, moved: false };
-  el.canvas.setPointerCapture(e.pointerId);
+  drag = { mode, x0: x, t0: time, start: state.start, end: state.end, moved: false, scroll0: el.tl.scrollLeft };
+  try { el.canvas.setPointerCapture(e.pointerId); } catch {}
   if (mode === 'seek') seek(time);
 });
 el.canvas.addEventListener('pointermove', (e) => {
@@ -705,8 +712,9 @@ el.canvas.addEventListener('pointermove', (e) => {
     el.canvas.style.cursor = nearEdge ? 'ew-resize' : inside ? 'grab' : 'text';
     return;
   }
-  if (Math.abs(x - drag.x0) > 3) drag.moved = true;
+  if (Math.abs(x - drag.x0) > (drag.mode === 'pan' ? 6 : 3)) drag.moved = true;
   if (!drag.moved) return;
+  if (drag.mode === 'pan') { el.tl.scrollLeft = drag.scroll0 - (x - drag.x0); return; }
   const dt = time - drag.t0;
   if (drag.mode === 'start') setRange(snapT(Math.min(time, state.end - MIN_LEN)), state.end, { keep: 'start' });
   else if (drag.mode === 'end') setRange(state.start, snapT(Math.max(time, state.start + MIN_LEN)), { keep: 'end' });
@@ -725,7 +733,14 @@ el.canvas.addEventListener('pointermove', (e) => {
   if (x > w - 20) el.tl.scrollLeft += 12;
   else if (x < 20) el.tl.scrollLeft -= 12;
 });
-const endDrag = () => { drag = null; };
+const endDrag = (e) => {
+  // 指でタップしただけ（動かしていない）なら、その位置へ再生位置を移動
+  if (drag?.mode === 'pan' && !drag.moved && e?.type === 'pointerup') {
+    const rect = el.canvas.getBoundingClientRect();
+    seek(clamp((el.tl.scrollLeft + e.clientX - rect.left) / state.pps, 0, state.duration));
+  }
+  drag = null;
+};
 el.canvas.addEventListener('pointerup', endDrag);
 el.canvas.addEventListener('pointercancel', endDrag);
 
