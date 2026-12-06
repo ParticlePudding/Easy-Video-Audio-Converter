@@ -178,6 +178,7 @@ async function openFile(file) {
   showFrameUI();
   const isVideo = (file.type || '').startsWith('video/') || VIDEO_EXTS.includes(extOf(file.name));
   state.kind = isVideo ? 'video' : 'audio';
+  el.editor.classList.toggle('is-audio', !isVideo);
   state.media = isVideo ? el.video : el.audio;
   el.video.hidden = !isVideo;
   el.audio.hidden = true;
