@@ -22,15 +22,15 @@
 <body>
   <header class="top">
     <div class="brand">
-      <span class="logo" aria-hidden="true">▶</span>
+      <span class="logo" data-icon="clapperboard" aria-hidden="true"></span>
       <div>
         <h1 data-i18n="app.name">かんたん動画・音声変換</h1>
         <p class="tagline" data-i18n="app.tagline">動画・音声・画像の形式を無料で変換。ファイルはパソコンの外に送信されません</p>
       </div>
     </div>
     <div class="top-right">
-      <a class="ghost small navlink" href="trim.html" data-i18n="nav.toTrim">✂ トリミング</a>
-      <button type="button" id="langBtn" class="ghost small lang" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
+      <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">トリミング</a>
+      <button type="button" id="langBtn" class="ghost small lang" data-icon="languages" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText">エンジンを読み込み中…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -38,23 +38,23 @@
     </div>
   </header>
 
-  <div id="memBanner" class="mem-banner" role="status" hidden></div>
+  <div id="memBanner" class="mem-banner" data-icon="triangle-alert" role="status" hidden></div>
 
   <main class="layout">
     <section class="panel">
       <h2><span class="step">1</span><span data-i18n="step1">ファイルを選ぶ</span></h2>
       <label id="drop" class="drop" tabindex="0">
         <input id="fileInput" type="file" multiple hidden>
-        <span class="drop-icon" aria-hidden="true">⇪</span>
+        <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
         <span class="drop-main" data-i18n="drop.main">ここにドロップ、またはクリックして選択</span>
         <span class="drop-sub" data-i18n="drop.sub">複数ファイル可・動画 / 音声 / 画像</span>
       </label>
 
       <h2><span class="step">2</span><span data-i18n="step2">変換先</span></h2>
       <div class="tabs" role="tablist">
-        <button type="button" class="tab" role="tab" data-tab="quick" data-i18n="tab.quick">よく使う</button>
-        <button type="button" class="tab" role="tab" data-tab="format" data-i18n="tab.format">形式を指定</button>
-        <button type="button" class="tab" role="tab" data-tab="my" data-i18n="tab.my">マイプリセット</button>
+        <button type="button" class="tab" role="tab" data-tab="quick" data-icon="star" data-i18n="tab.quick">よく使う</button>
+        <button type="button" class="tab" role="tab" data-tab="format" data-icon="list-video" data-i18n="tab.format">形式を指定</button>
+        <button type="button" class="tab" role="tab" data-tab="my" data-icon="bookmark" data-i18n="tab.my">マイプリセット</button>
       </div>
       <div class="tab-panel" data-tab="quick">
         <div id="quickList" class="cards" role="radiogroup"></div>
@@ -66,8 +66,8 @@
         <p id="myEmpty" class="note" data-i18n-html="my.empty_html"></p>
         <ul id="myList" class="my-list" role="radiogroup"></ul>
         <div class="my-tools">
-          <button type="button" id="exportBtn" class="ghost small" data-i18n="my.export">エクスポート（.json）</button>
-          <button type="button" id="importBtn" class="ghost small" data-i18n="my.import">インポート</button>
+          <button type="button" id="exportBtn" class="ghost small" data-icon="download" data-i18n="my.export">エクスポート（.json）</button>
+          <button type="button" id="importBtn" class="ghost small" data-icon="upload" data-i18n="my.import">インポート</button>
           <input id="importInput" type="file" accept=".json,application/json" hidden>
         </div>
       </div>
@@ -75,7 +75,7 @@
       <p class="selected"><span data-i18n="selected">選択中：</span><b id="selectedName"></b></p>
 
       <details id="optionsBox" class="options" open>
-        <summary data-i18n="options">オプション</summary>
+        <summary data-icon="settings-2" data-i18n="options">オプション</summary>
         <div class="grid">
           <label class="field" data-for="trim"><span data-i18n="opt.start">開始位置</span>
             <input id="optStart" type="text" data-i18n-placeholder="opt.start.ph" inputmode="decimal">
@@ -197,24 +197,24 @@
           </label>
         </div>
         <div class="save-row">
-          <button type="button" id="saveMyBtn" class="ghost small" data-i18n="opt.save">この設定をマイプリセットに保存</button>
+          <button type="button" id="saveMyBtn" class="ghost small" data-icon="bookmark-plus" data-i18n="opt.save">この設定をマイプリセットに保存</button>
         </div>
       </details>
 
       <div class="actions">
-        <button id="runBtn" class="primary" disabled>変換する</button>
-        <button id="cancelBtn" class="ghost" hidden data-i18n="btn.cancel">中止</button>
+        <button id="runBtn" class="primary" data-icon="play" disabled>変換する</button>
+        <button id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">中止</button>
       </div>
     </section>
 
     <section class="panel">
       <h2><span class="step">3</span><span data-i18n="step3">キュー</span>
-        <button type="button" id="clearBtn" class="ghost small h2-action" data-i18n="btn.clear">一覧をクリア</button></h2>
+        <button type="button" id="clearBtn" class="ghost small h2-action" data-icon="trash-2" data-i18n="btn.clear">一覧をクリア</button></h2>
       <ul id="queue" class="queue">
         <li class="empty" data-i18n="queue.empty">まだファイルがありません</li>
       </ul>
       <details class="log">
-        <summary data-i18n="log">ffmpeg ログ</summary>
+        <summary data-icon="terminal" data-i18n="log">ffmpeg ログ</summary>
         <pre id="log"></pre>
       </details>
     </section>

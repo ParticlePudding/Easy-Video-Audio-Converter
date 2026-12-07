@@ -565,8 +565,11 @@ function togglePlay() {
 
 function updatePlayButtons() {
   const playing = state.media && !state.media.paused;
-  el.playSel.textContent = t(playing && state.selPlaying ? 'trim.stop' : 'trim.playSel');
-  el.playAll.textContent = t(playing && !state.selPlaying ? 'trim.pause' : 'trim.play');
+  const selOn = playing && state.selPlaying, allOn = playing && !state.selPlaying;
+  el.playSel.textContent = t(selOn ? 'trim.stop' : 'trim.playSel');
+  el.playSel.dataset.icon = selOn ? 'square' : 'play';
+  el.playAll.textContent = t(allOn ? 'trim.pause' : 'trim.play');
+  el.playAll.dataset.icon = allOn ? 'pause' : 'play';
 }
 
 el.playSel.addEventListener('click', playSelection);

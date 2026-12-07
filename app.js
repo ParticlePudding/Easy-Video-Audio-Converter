@@ -33,19 +33,19 @@ const videoFilters = (o) => [...(o.vfps ? [`fps=${o.vfps}`] : []), o.longEdge ? 
 // --- よく使う（一般向け） ---------------------------------------------------
 const QUICK = [
   {
-    id: 'q-mp4', icon: '🎬', label: '@q-mp4.label', desc: '@q-mp4.desc',
+    id: 'q-mp4', icon: 'film', label: '@q-mp4.label', desc: '@q-mp4.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '', vfps: '', crf: '23', abr: '160k', mute: false }, fast: true,
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
-    id: 'q-light', icon: '🪶', label: '@q-light.label', desc: '@q-light.desc',
+    id: 'q-light', icon: 'feather', label: '@q-light.label', desc: '@q-light.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '1280', vfps: '', crf: '28', abr: '96k', mute: false }, fast: true,
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
-    id: 'q-size', icon: '📦', label: '@q-size.label', desc: '@q-size.desc',
+    id: 'q-size', icon: 'package', label: '@q-size.label', desc: '@q-size.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'target', 'long', 'vfps', 'mute'], needsDuration: true,
     defaults: { target: '10', longEdge: 'auto', vfps: '', mute: false },
     args: (o, info) => {
@@ -64,29 +64,29 @@ const QUICK = [
     },
   },
   {
-    id: 'q-sns', icon: '📱', label: '@q-sns.label', desc: '@q-sns.desc',
+    id: 'q-sns', icon: 'smartphone', label: '@q-sns.label', desc: '@q-sns.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '1920', vfps: '30', crf: '23', abr: '128k', mute: false, stripMeta: true }, fast: { sampleRate: 44100 },
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), '-profile:v', 'high',
       ...(o.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', o.abr, '-ar', '44100']), '-movflags', '+faststart'],
   },
   {
-    id: 'q-mp3', icon: '🎵', label: '@q-mp3.label', desc: '@q-mp3.desc',
+    id: 'q-mp3', icon: 'music', label: '@q-mp3.label', desc: '@q-mp3.desc',
     ext: 'mp3', mime: 'audio/mpeg', opts: ['trim', 'abr'], defaults: { abr: '192k' },
     args: (o) => ['-vn', '-c:a', 'libmp3lame', '-b:a', o.abr],
   },
   {
-    id: 'q-gif', icon: '🎞️', label: '@q-gif.label', desc: '@q-gif.desc',
+    id: 'q-gif', icon: 'image-play', label: '@q-gif.label', desc: '@q-gif.desc',
     ext: 'gif', mime: 'image/gif', opts: ['trim', 'scale', 'fps'], defaults: { width: '480', fps: '12' },
     args: (o) => gifArgs(o),
   },
   {
-    id: 'q-still', icon: '🖼️', label: '@q-still.label', desc: '@q-still.desc',
+    id: 'q-still', icon: 'image', label: '@q-still.label', desc: '@q-still.desc',
     ext: 'png', mime: 'image/png', opts: ['trim', 'scale'], defaults: { width: '' },
     args: (o) => [...vf(widthFilter(o)), '-frames:v', '1'],
   },
   {
-    id: 'q-webp', icon: '🗜️', label: '@q-webp.label', desc: '@q-webp.desc',
+    id: 'q-webp', icon: 'image-down', label: '@q-webp.label', desc: '@q-webp.desc',
     ext: 'webp', mime: 'image/webp', opts: ['scale', 'imgq'], defaults: { width: '', imgQuality: '80' },
     args: (o) => [...vf(widthFilter(o)), '-frames:v', '1', '-c:v', 'libwebp', '-quality', String(o.imgQuality)],
   },
@@ -98,7 +98,7 @@ const SPEED_VALUES = ['1', '0.5', '0.75', '1.25', '1.5', '2'];
 const VOLUME_FILTERS = { keep: [], norm: ['loudnorm=I=-16:TP=-1.5:LRA=11'], up: ['volume=6dB'], down: ['volume=-6dB'] };
 
 const ADJUST = {
-  id: 'q-adjust', icon: '🎚️', label: '@q-adjust.label', desc: '@q-adjust.desc',
+  id: 'q-adjust', icon: 'sliders-horizontal', label: '@q-adjust.label', desc: '@q-adjust.desc',
   ext: null, mime: '', opts: ['trim', 'adjust', 'crf', 'abr'], needsDuration: true,
   defaults: { crf: '23', abr: '192k' },
   // 速度を変えると出力の長さが変わるので、範囲（-t）は入力側で切る
@@ -141,7 +141,7 @@ const MIME_BY_EXT = {
 const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
 
 const SPLIT = {
-  id: 'q-split', icon: '✂️', label: '@q-split.label', desc: '@q-split.desc',
+  id: 'q-split', icon: 'scissors-line-dashed', label: '@q-split.label', desc: '@q-split.desc',
   ext: null, mime: '', opts: ['trim', 'split'], needsDuration: true, multi: true,
   // 出力の拡張子：ぴったり分割（動画）は MP4、それ以外は入力と同じ形式のまま
   outExt: (o, info, fileName) => {
@@ -330,7 +330,7 @@ function renderQuick() {
     b.setAttribute('role', 'radio');
     b.dataset.id = p.id;
     b.innerHTML = '<span class="card-icon" aria-hidden="true"></span><span class="card-body"><b></b><small></small></span>';
-    b.querySelector('.card-icon').textContent = p.icon;
+    b.querySelector('.card-icon').dataset.icon = p.icon;
     b.querySelector('b').textContent = tr(p.label);
     b.querySelector('small').textContent = tr(p.desc);
     b.addEventListener('click', () => select(p.id, null, true));
@@ -368,8 +368,9 @@ function renderMy() {
     const li = document.createElement('li');
     li.className = 'my-item';
     li.dataset.id = m.id;
-    li.innerHTML = '<button type="button" class="my-apply" role="radio"><b></b><small></small></button><button type="button" class="my-del">×</button>';
+    li.innerHTML = '<button type="button" class="my-apply" role="radio"><b></b><small></small></button><button type="button" class="my-del icon-only" data-icon="x"></button>';
     li.querySelector('.my-del').title = t('my.delete');
+    li.querySelector('.my-del').setAttribute('aria-label', t('my.delete'));
     li.querySelector('b').textContent = m.name;
     const base = byId(m.preset);
     li.querySelector('small').textContent = base ? (base.group ? `${tr(base.group)} / ${tr(base.label)}` : tr(base.label)) : m.preset;
@@ -736,7 +737,7 @@ function renderJob(job) {
   li.className = 'job';
   li.dataset.state = 'pending';
   li.innerHTML = `
-    <div class="job-head"><span class="job-name"></span><span class="job-meta"></span><button type="button" class="info-btn" aria-expanded="false" data-i18n="job.info"></button></div>
+    <div class="job-head"><span class="job-name"></span><span class="job-meta"></span><button type="button" class="info-btn" data-icon="info" aria-expanded="false" data-i18n="job.info"></button></div>
     <div class="job-info" hidden></div>
     <div class="job-bar"><div></div></div>
     <div class="job-foot"><span class="job-status"></span><span class="job-actions"></span></div>`;
@@ -751,6 +752,7 @@ function renderJob(job) {
   if (isTooLarge(job.file.size)) {
     const warn = document.createElement('p');
     warn.className = 'job-warn';
+    warn.dataset.icon = 'triangle-alert';
     li.querySelector('.job-head').after(warn);
     job.warnEl = warn;
     renderJobWarn(job);
@@ -762,9 +764,11 @@ function renderJob(job) {
 }
 
 // 翻訳キー付きのボタン（言語切り替え時に applyStatic で書き換わる）
+const JOB_ICONS = { 'job.remove': 'x', 'job.download': 'download', 'job.zip': 'folder-archive', 'job.retry': 'rotate-ccw' };
 function i18nButton(key, onClick, tag = 'button') {
   const b = document.createElement(tag);
   b.dataset.i18n = key;
+  if (JOB_ICONS[key]) b.dataset.icon = JOB_ICONS[key];
   b.textContent = t(key);
   if (onClick) b.addEventListener('click', onClick);
   return b;

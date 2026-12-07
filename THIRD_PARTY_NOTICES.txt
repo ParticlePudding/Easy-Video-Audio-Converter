@@ -124,3 +124,12 @@ THIRD-PARTY NOTICES / 第三者ソフトウェアのライセンス表記
 
   WebCodecs による変換では、映像・音声のエンコード／デコードにブラウザ内蔵のコーデックを使います。
   コーデックの特許については 5. と同じく、このサイトは一切のライセンスを含みません。
+
+---------------------------------------------------------------------
+7. Lucide（画面のアイコン）
+---------------------------------------------------------------------
+  Lucide 1.88.0  Copyright (c) 2026 Lucide Icons and Contributors
+  License: ISC License  →  licenses/lucide-ISC.txt
+  同梱ファイル: vendor/lucide/*.svg（npm パッケージ lucide-static@1.88.0 の icons/ から、
+  使うアイコンだけを改変せずに同梱）
+  ソースコード: https://github.com/lucide-icons/lucide

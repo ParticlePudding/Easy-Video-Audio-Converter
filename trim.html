@@ -14,20 +14,20 @@
 <body class="trim-page">
   <header class="top trim-top">
     <div class="brand">
-      <span class="logo" aria-hidden="true">✂</span>
+      <span class="logo" data-icon="scissors" aria-hidden="true"></span>
       <div>
         <h1 data-i18n="trim.title">トリミング</h1>
         <p class="tagline" data-i18n="trim.tagline">波形を見ながら範囲を選んで、動画・音声を切り出します。ファイルはパソコンの外に送信されません</p>
       </div>
     </div>
     <div class="top-right">
-      <a class="navlink" href="index.html" data-i18n="nav.toConvert">← 変換ツール</a>
-      <button type="button" id="langBtn" class="ghost small lang" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
+      <a class="navlink" href="index.html" data-icon="arrow-left" data-i18n="nav.toConvert">変換ツール</a>
+      <button type="button" id="langBtn" class="ghost small lang" data-icon="languages" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
       <details class="log-pop">
-        <summary data-i18n="log">ffmpeg ログ</summary>
+        <summary data-icon="terminal" data-i18n="log">ffmpeg ログ</summary>
         <pre id="log"></pre>
       </details>
-      <a class="navlink subtle head-license" href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a>
+      <a class="navlink subtle head-license" data-icon="scale" href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a>
       <div id="engine" class="engine" data-state="idle">
         <span class="dot"></span><span id="engineText"></span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -35,12 +35,12 @@
     </div>
   </header>
 
-  <div id="memBanner" class="mem-banner" role="status" hidden></div>
+  <div id="memBanner" class="mem-banner" data-icon="triangle-alert" role="status" hidden></div>
 
   <main class="trim-main">
     <label id="drop" class="drop trim-drop" tabindex="0">
       <input id="fileInput" type="file" accept="video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
-      <span class="drop-icon" aria-hidden="true">⇪</span>
+      <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
       <span class="drop-main" data-i18n="trim.drop">ここにドロップ、またはクリックしてファイルを選択</span>
       <span class="drop-sub" data-i18n="trim.dropSub">動画（MP4 など）・音声（MP3 / WAV など）</span>
     </label>
@@ -50,8 +50,8 @@
         <b id="fileName"></b>
         <span class="trim-file-meta"><span id="fileMeta" class="muted"></span>
         <span id="fpsInfo" class="muted frame-only" hidden></span>
-        <span id="fileWarn" class="file-warn" hidden></span></span>
-        <button type="button" id="openOther" class="ghost small" data-i18n="trim.openOther">別のファイルを開く</button>
+        <span id="fileWarn" class="file-warn" data-icon="triangle-alert" hidden></span></span>
+        <button type="button" id="openOther" class="ghost small" data-icon="folder-open" data-i18n="trim.openOther">別のファイルを開く</button>
       </div>
 
       <div class="trim-stage">
@@ -94,8 +94,8 @@
             <label class="check" id="muteField"><input type="checkbox" id="mute"> <span data-i18n="opt.mute">音声を削除</span></label>
           </div>
           <div class="trim-export-actions">
-            <button type="button" id="exportBtn" class="primary" data-i18n="trim.export">書き出す</button>
-            <button type="button" id="cancelBtn" class="ghost" hidden data-i18n="btn.cancel">中止</button>
+            <button type="button" id="exportBtn" class="primary" data-icon="download" data-i18n="trim.export">書き出す</button>
+            <button type="button" id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">中止</button>
           </div>
           <div id="exportStatus" class="trim-status" aria-live="polite"></div>
         </div>
@@ -103,18 +103,18 @@
 
       <div class="trim-toolbar">
         <div class="trim-transport">
-          <button type="button" id="playSel" class="primary small" data-i18n="trim.playSel">▶ 選択範囲を再生</button>
-          <button type="button" id="playAll" class="ghost small" data-i18n="trim.play">▶ 再生</button>
+          <button type="button" id="playSel" class="primary small" data-icon="play" data-i18n="trim.playSel">選択範囲を再生</button>
+          <button type="button" id="playAll" class="ghost small" data-icon="play" data-i18n="trim.play">再生</button>
           <label class="check"><input type="checkbox" id="loop"> <span data-i18n="trim.loop">ループ</span></label>
           <label class="check stick-toggle"><input type="checkbox" id="stickyPreview" checked> <span data-i18n="trim.stickyPreview">プレビューを上に固定</span></label>
           <span class="trim-len-mini"><span data-i18n="trim.selLength">選択の長さ</span> <output id="lenMini">0.00</output><span data-i18n="trim.sec">秒</span><span class="frame-only" hidden> / <output id="lenMiniF">0</output>f</span></span>
           <span class="trim-time"><span data-i18n="trim.position">現在位置</span> <output id="posOut">0.00</output><span class="frame-only" hidden> ・ <span data-i18n="trim.frameShort">フレーム</span> <output id="posFrame">0</output></span></span>
         </div>
         <div class="trim-zoom">
-          <button type="button" id="zoomOut" class="ghost small" data-i18n-title="trim.zoomOut" aria-label="zoom out">−</button>
+          <button type="button" id="zoomOut" class="ghost small icon-only" data-icon="zoom-out" data-i18n-title="trim.zoomOut" aria-label="zoom out"></button>
           <input type="range" id="zoom" min="0" max="1000" value="0" data-i18n-title="trim.zoom">
-          <button type="button" id="zoomIn" class="ghost small" data-i18n-title="trim.zoomIn" aria-label="zoom in">＋</button>
-          <button type="button" id="zoomFit" class="ghost small" data-i18n="trim.fit">全体</button>
+          <button type="button" id="zoomIn" class="ghost small icon-only" data-icon="zoom-in" data-i18n-title="trim.zoomIn" aria-label="zoom in"></button>
+          <button type="button" id="zoomFit" class="ghost small" data-icon="maximize-2" data-i18n="trim.fit">全体</button>
         </div>
       </div>
 
@@ -127,7 +127,7 @@
         <div class="trim-edge">
           <div class="trim-edge-head">
             <span class="trim-label" data-i18n="trim.start">開始</span>
-            <button type="button" id="setStart" class="ghost small" data-i18n="trim.setStart">現在位置を開始に</button>
+            <button type="button" id="setStart" class="ghost small" data-icon="arrow-right-to-line" data-i18n="trim.setStart">現在位置を開始に</button>
           </div>
           <div class="trim-edge-line">
             <button type="button" class="ghost small" data-nudge="start" data-d="-0.1">−0.1</button>
@@ -145,7 +145,7 @@
         <div class="trim-edge">
           <div class="trim-edge-head">
             <span class="trim-label" data-i18n="trim.end">終了</span>
-            <button type="button" id="setEnd" class="ghost small" data-i18n="trim.setEnd">現在位置を終了に</button>
+            <button type="button" id="setEnd" class="ghost small" data-icon="arrow-left-to-line" data-i18n="trim.setEnd">現在位置を終了に</button>
           </div>
           <div class="trim-edge-line">
             <button type="button" class="ghost small" data-nudge="end" data-d="-0.1">−0.1</button>

@@ -219,6 +219,10 @@ cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.* vendor/core/
 node tools/build-worker.mjs   # Worker を 1 ファイルにまとめ直す
 ```
 
+アイコンは [Lucide](https://lucide.dev/)（ISC）の SVG を `vendor/lucide/` に同梱し、CSS の `mask` で文字色に塗っています。
+アイコンを足すときは `lucide-static` の `icons/<名前>.svg` を `vendor/lucide/` にコピーし、`style.css` 末尾の
+`[data-icon="<名前>"]` の行を追加して、要素に `data-icon="<名前>"` を付けます。
+
 ## 特許について
 
 このサイトは FFmpeg（ffmpeg.wasm）をそのまま利用しているだけで、H.264/AVC・H.265/HEVC・AAC などの
