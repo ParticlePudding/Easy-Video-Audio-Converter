@@ -35,13 +35,13 @@ const QUICK = [
   {
     id: 'q-mp4', icon: '🎬', label: '@q-mp4.label', desc: '@q-mp4.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
-    defaults: { longEdge: '', vfps: '', crf: '23', abr: '160k', mute: false },
+    defaults: { longEdge: '', vfps: '', crf: '23', abr: '160k', mute: false }, fast: true,
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
     id: 'q-light', icon: '🪶', label: '@q-light.label', desc: '@q-light.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
-    defaults: { longEdge: '1280', vfps: '', crf: '28', abr: '96k', mute: false },
+    defaults: { longEdge: '1280', vfps: '', crf: '28', abr: '96k', mute: false }, fast: true,
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
@@ -66,7 +66,7 @@ const QUICK = [
   {
     id: 'q-sns', icon: '📱', label: '@q-sns.label', desc: '@q-sns.desc',
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
-    defaults: { longEdge: '1920', vfps: '30', crf: '23', abr: '128k', mute: false, stripMeta: true },
+    defaults: { longEdge: '1920', vfps: '30', crf: '23', abr: '128k', mute: false, stripMeta: true }, fast: { sampleRate: 44100 },
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), '-profile:v', 'high',
       ...(o.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', o.abr, '-ar', '44100']), '-movflags', '+faststart'],
   },
@@ -251,6 +251,7 @@ QUICK.splice(1, 0, SPLIT, ADJUST);   // 「MP4に変換」の次に表示
 const ALL = [...QUICK, ...FORMATS];
 // 「撮影情報（メタデータ）を削除」はカスタム以外のすべてで使える
 for (const p of ALL) if (p.id !== 'custom') p.opts.push('meta');
+for (const p of ALL) if (p.fast) p.opts.push('fast');
 const PRESET_INDEX = Object.fromEntries(ALL.map((p) => [p.id, p]));
 const byId = (id) => (typeof id === 'string' && own(PRESET_INDEX, id) ? PRESET_INDEX[id] : undefined);
 
@@ -265,6 +266,7 @@ const el = {
   my: $('myList'), myEmpty: $('myEmpty'), selected: $('selectedName'),
   save: $('saveMyBtn'), exportBtn: $('exportBtn'), importBtn: $('importBtn'), importInput: $('importInput'),
   crfOut: $('crfOut'),
+  fast: $('optFast'),
   run: $('runBtn'), cancel: $('cancelBtn'), clear: $('clearBtn'), queue: $('queue'), log: $('log'),
 };
 // オプション欄（キー → input 要素）
@@ -415,7 +417,8 @@ function updateSelectionUI() {
     li.querySelector('.my-apply').setAttribute('aria-checked', String(li.dataset.id === selection.my));
   }
   for (const f of document.querySelectorAll('.field[data-for]')) {
-    f.hidden = !p.opts.includes(f.dataset.for) || (f.dataset.split && f.dataset.split !== FIELDS.splitBy.value);
+    f.hidden = !p.opts.includes(f.dataset.for) || (f.dataset.split && f.dataset.split !== FIELDS.splitBy.value)
+      || (f.dataset.for === 'fast' && !fastOK);
   }
   FIELDS.width.placeholder = p.id === 'gif' || p.id === 'q-gif' ? '480' : t('opt.width.ph');
   // 解像度の「自動」はサイズ指定圧縮のときだけ選べる
@@ -1140,7 +1143,54 @@ async function probeInfo(ff, inPath) {
   return { duration, hasVideo, hasAudio: !!audioLine, sampleRate };
 }
 
+// ---------------------------------------------------------------------------
+// WebCodecs による高速変換（fast.js）。使えない・失敗したときは false を返し、ffmpeg.wasm で変換し直す
+// ---------------------------------------------------------------------------
+let fastOK = false;          // この環境で使えるか（起動時に確認）
+let currentFast = null;      // 実行中の変換（中止用）
+
+async function tryFast(job, p, o) {
+  const { fastConvert, FastUnavailable, isCanceledError } = await import('./fast.js');
+  const outName = outputName(job.file.name, 'mp4');
+  const t0 = performance.now();
+  setJob(job, 'running', 'job.preparing', {}, 0);
+  appendLog(`\n=== ${job.file.name} → ${outName}\n[WebCodecs] ${JSON.stringify({ start: o.start, end: o.end, longEdge: o.longEdge, fps: o.vfps, crf: o.crf, abr: o.abr, mute: o.mute, stripMeta: o.stripMeta })}`);
+  try {
+    const blob = await fastConvert(job.file, {
+      start: o.start, end: o.end, longEdge: o.longEdge, vfps: o.vfps, crf: o.crf, abr: o.abr,
+      mute: o.mute, stripMeta: o.stripMeta, sampleRate: p.fast.sampleRate,
+    }, {
+      onConversion: (c) => { currentFast = c; },
+      onProgress: (r) => {
+        if (!Number.isFinite(r)) return;
+        const sec = (performance.now() - t0) / 1000;
+        setJob(job, 'running', 'job.progressFast', { pct: Math.round(r * 100), sec: sec.toFixed(0) }, r);
+      },
+    });
+    if (cancelled) throw new LocalizedError('job.cancelled');
+    job.url = URL.createObjectURL(blob);
+    const sec = ((performance.now() - t0) / 1000).toFixed(1);
+    appendLog(`[WebCodecs] done ${fmtSize(blob.size)} in ${sec} s`);
+    setJob(job, 'done', 'job.doneFast', { size: fmtSize(blob.size), sec }, 1);
+    showResult(job, outName, 'video/mp4');
+    return true;
+  } catch (e) {
+    if (cancelled || (await isCanceledError(e))) throw new LocalizedError('job.cancelled');
+    appendLog(`[WebCodecs] ${e instanceof FastUnavailable ? 'not available' : 'failed'}: ${e?.message || e} → ffmpeg.wasm`);
+    return false;
+  } finally {
+    currentFast = null;
+  }
+}
+
+function outputName(inName, ext) {
+  const name = `${baseName(inName)}.${ext}`;
+  return name.toLowerCase() === inName.toLowerCase() ? `${baseName(inName)}_converted.${ext}` : name;
+}
+
 async function runJob(job, p, o) {
+  // 対応するプリセットでは、まず WebCodecs で高速に変換する（できなければ下の ffmpeg.wasm に進む）
+  if (p.fast && fastOK && el.fast.checked && (await tryFast(job, p, o))) return;
   const ff = await loadEngine();
   let ext = p.ext;
   if (p.id === 'custom') {
@@ -1178,8 +1228,7 @@ async function runJob(job, p, o) {
       outName = `${baseName(job.file.name)}_partNNN.${ext}`;
       outPath = `/out${job.id}_%03d.${ext}`;
     } else {
-      outName = `${baseName(job.file.name)}.${ext}`;
-      if (outName.toLowerCase() === job.file.name.toLowerCase()) outName = `${baseName(job.file.name)}_converted.${ext}`;
+      outName = outputName(job.file.name, ext);
       outPath = `/out${job.id}.${p.ffExt || ext}`;
     }
     const args = buildCommand(p, o, inPath, outPath, info);
@@ -1370,6 +1419,7 @@ el.run.addEventListener('click', async () => {
 el.cancel.addEventListener('click', () => {
   if (!running) return;
   cancelled = true;     // エンジンの読み込み直し中でも、残りのジョブは実行しない
+  currentFast?.cancel().catch(() => {});
   if (!ffmpeg) return;
   ffmpeg.terminate();   // ワーカーを停止。次回実行時に再ロードされる
   ffmpeg = null;
@@ -1438,3 +1488,11 @@ updateRunButton();
 // スマホ（タッチ操作）や通信量節約モードでは、約31MBのエンジンをファイル選択まで読み込まない
 if (LAZY_ENGINE) setEngine('idle', 'engine.idle', 0);
 else loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
+
+// WebCodecs による高速変換：設定（ブラウザに保存）と、この環境で使えるかの確認
+el.fast.checked = store.get('useFast', true) !== false;
+el.fast.addEventListener('change', () => store.set('useFast', el.fast.checked));
+import('./fast.js')
+  .then((m) => m.fastSupported())
+  .then((ok) => { fastOK = ok; updateSelectionUI(); })
+  .catch(() => {});

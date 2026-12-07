@@ -119,6 +119,14 @@ async def convert(page, path, preset, fields=None, tab='quick', expect='done'):
     return out, status
 
 
+def tags(path):
+    i = probe(path)
+    t = dict(i['format'].get('tags', {}))
+    for s in i['streams']:
+        t.update({f's.{k}': v for k, v in s.get('tags', {}).items()})
+    return json.dumps(t, ensure_ascii=False)
+
+
 def streams(info, kind):
     return [s for s in info['streams'] if s['codec_type'] == kind and not s.get('disposition', {}).get('attached_pic')]
 
@@ -189,12 +197,6 @@ async def main():
         ok('音声なし動画 2.0x：6 秒 → 約 3 秒', info and abs(d - 3) < 0.35, f'{d:.2f}s')
 
         # --- メタデータ削除 ---------------------------------------------------
-        def tags(path):
-            i = probe(path)
-            t = dict(i['format'].get('tags', {}))
-            for s in i['streams']:
-                t.update({f's.{k}': v for k, v in s.get('tags', {}).items()})
-            return json.dumps(t, ensure_ascii=False)
         await page.click('.tab[data-tab="quick"]')
         out, st = await convert(page, media['odd'], 'q-mp4', {'#optStripMeta': False, '#optStart': '', '#optEnd': '2'})
         ok('メタデータ削除オフ：タイトル等が残る', out and 'SECRET-TITLE' in tags(out), st)
@@ -267,6 +269,43 @@ async def main():
         ok('動画・音声を調整する：音声 96k を反映', out and abs(int(a.get('bit_rate', 0)) - 96000) < 15000, (a.get('bit_rate'), st))
         log = await page.eval_on_selector('#log', 'e => e.textContent')
         ok('動画・音声を調整する：CRF 30 を反映', '-crf 30' in log)
+
+        # --- WebCodecs による高速変換 -------------------------------------------
+        # この環境（Linux の Chromium）は AAC をエンコードできないので、音声を出さない変換で確かめる
+        await page.click('.tab[data-tab="quick"]')
+        await page.click('[data-id="q-mp4"]')
+        fast_ok = await page.is_visible('#optFast')
+        ok('高速変換：MP4に変換で設定を表示（この環境で H.264 エンコード可）', fast_ok)
+        await page.click('[data-id="q-mp3"]')
+        ok('高速変換：音声を取り出すでは表示しない', not await page.is_visible('#optFast'))
+        if fast_ok:
+            def video(path):
+                return streams(probe(path), 'video')[0]
+            out, st = await convert(page, media['odd'], 'q-mp4', {'#optFast': True, '#optMute': True, '#optLongEdge': '', '#optVfps': '',
+                                                                   '#optStart': '', '#optEnd': '', '#optStripMeta': False})
+            v = video(out) if out else {}
+            ok('高速変換：音声削除の MP4 を WebCodecs で作る（641x361 → 640x360・H.264・音声なし）',
+               out and 'WebCodecs' in st and (v.get('width'), v.get('height'), v.get('codec_name')) == (640, 360, 'h264')
+               and not streams(probe(out), 'audio'), (st, v.get('width'), v.get('height')))
+            out, st = await convert(page, media['portrait'], 'q-light', {'#optFast': True, '#optMute': True, '#optLongEdge': '640', '#optVfps': '15'})
+            v = video(out) if out else {}
+            ok('高速変換：長辺 640・15fps（縦長 720x1280 → 360x640）', out and 'WebCodecs' in st
+               and (v.get('width'), v.get('height'), v.get('r_frame_rate')) == (360, 640, '15/1'), (st, v.get('width'), v.get('height'), v.get('r_frame_rate')))
+            out, st = await convert(page, media['noaudio'], 'q-sns', {'#optFast': True, '#optStart': '1', '#optEnd': '4'})
+            d = float(probe(out)['format']['duration']) if out else 0
+            ok('高速変換：開始 1 秒〜終了 4 秒で約 3 秒', out and 'WebCodecs' in st and abs(d - 3) < 0.2, (st, d))
+            out, st = await convert(page, media['odd'], 'q-mp4', {'#optFast': True, '#optMute': True, '#optStart': '', '#optEnd': '2', '#optStripMeta': True})
+            ok('高速変換：メタデータ削除オンでタイトル等が残らない', out and 'WebCodecs' in st and 'SECRET' not in tags(out), st)
+            out, st = await convert(page, media['odd'], 'q-mp4', {'#optFast': True, '#optMute': True, '#optStripMeta': False})
+            ok('高速変換：メタデータ削除オフではタイトルが残る', out and 'WebCodecs' in st and 'SECRET-TITLE' in tags(out), st)
+            out, st = await convert(page, media['odd'], 'q-mp4', {'#optFast': False, '#optMute': True})
+            ok('高速変換オフ：ffmpeg.wasm で変換する', out and 'WebCodecs' not in st, st)
+            ok('高速変換オフの設定はブラウザに保存', await page.evaluate("localStorage.getItem('kantan-henkan.useFast')") == 'false')
+            out, st = await convert(page, media['odd'], 'q-mp4', {'#optFast': True, '#optMute': False})
+            log = await page.eval_on_selector('#log', 'e => e.textContent')
+            ok('高速変換：音声あり＆AAC 不可の環境では ffmpeg.wasm に自動で切り替える', out and 'WebCodecs' not in st
+               and 'AAC encoding is not available' in log and streams(probe(out), 'audio'), st)
+            await page.set_checked('#optFast', True)
 
         # --- 既存プリセットの回帰 ------------------------------------------------
         await page.click('.tab[data-tab="quick"]')

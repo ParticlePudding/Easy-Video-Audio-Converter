@@ -181,6 +181,10 @@
               <option value="down" data-i18n="volume.down">音量ダウン（−6dB）</option>
             </select>
           </label>
+          <label class="field check wide" data-for="fast">
+            <input id="optFast" type="checkbox" checked> <span data-i18n="opt.fast">高速変換（WebCodecs）を使う</span>
+            <span class="hint" data-i18n="opt.fast.hint">ブラウザ内蔵のエンコーダーで大幅に速く変換します。使えないファイルや環境では自動で通常の変換になります</span>
+          </label>
           <label class="field check wide" data-for="meta">
             <input id="optStripMeta" type="checkbox"> <span data-i18n="opt.stripMeta">撮影情報（メタデータ）を削除</span>
             <span class="hint" data-i18n="opt.stripMeta.hint">撮影日時・位置情報・機種名などを出力に残しません</span>
