@@ -1,6 +1,6 @@
 // トリミングページ：波形を見ながら範囲を選び、ffmpeg.wasm で切り出す
 import { FFmpeg } from './vendor/ffmpeg/index.js';
-import { t, setLang, getLang, detectLang, applyStatic } from './i18n.js';
+import { t, initLanguage, applyStatic } from './i18n.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
 import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
 
@@ -1061,12 +1061,7 @@ function refreshLanguage() {
   updatePlayButtons();
   updateExportUI();
 }
-setLang(detectLang(store.get('lang', null)));
-$('langBtn').addEventListener('click', () => {
-  setLang(getLang() === 'ja' ? 'en' : 'ja');
-  store.set('lang', getLang());
-  refreshLanguage();
-});
+initLanguage(store);
 setupSnap();
 refreshLanguage();
 setEngine('idle', 'trim.engineIdle', 0);

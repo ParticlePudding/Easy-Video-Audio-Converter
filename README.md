@@ -2,9 +2,15 @@
 
 [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm) を使った、ブラウザだけで動くメディア変換サイトです。
 ファイルはサーバーに送信されず、すべて閲覧者のブラウザ内で処理されます。
-ビルド不要の静的ファイルだけで構成されているので、GitHub Pages にそのまま置けます。
+静的ファイルだけで構成されているので、GitHub Pages にそのまま置けます（英語版の HTML も生成済みのものをリポジトリに入れるので、公開時のビルドは不要です）。
 
-画面は日本語と英語に対応しています（ブラウザの言語設定で自動選択。右上のボタンで切り替え、選択は保存されます）。文言は `i18n.js` にまとめています。
+画面は日本語版と英語版の 2 つの HTML に分かれています（日本語版はルート、英語版は `en/`）。文言は `i18n.js` にまとめ、英語版の HTML は
+スクリプトで日本語版から生成します（[日本語版と英語版](#日本語版と英語版)）。見た目は Material 3、アイコンは [Lucide](https://lucide.dev/) です。
+
+| ページ | 日本語版 | 英語版 |
+|---|---|---|
+| 変換 | `index.html` | `en/index.html` |
+| トリミング | `trim.html` | `en/trim.html` |
 
 ## できること
 
@@ -117,7 +123,10 @@ ffmpeg の読み込み処理（`engine.js`）と CSP は変換ページと共通
 3. リポジトリの **Settings → Pages** で
    - Source: **Deploy from a branch**
    - Branch: **main** / **/(root)**
-4. 1〜2 分後に `https://<ユーザー名>.github.io/<リポジトリ名>/` で公開されます
+4. 1〜2 分後に `https://<ユーザー名>.github.io/<リポジトリ名>/`（英語版は `…/en/`）で公開されます
+
+別の URL で公開するときは、`tools/build-html.mjs` の `SITE` を公開先の URL に変えて `node tools/build-html.mjs` を実行してください
+（検索エンジン向けの canonical / hreflang に使います）。
 
 `vendor/core/ffmpeg-core.wasm` は約 31MB です。GitHub の 1 ファイル上限（100MB）内なので Git LFS は不要です
 （LFS にすると Pages から正しく配信されないので使わないでください）。
@@ -133,13 +142,31 @@ python -m http.server 8000
 
 ### 自動テスト
 
-変換ページの主な機能（調整プリセット、メタデータ削除、既存プリセット、マイプリセットの入力検証、英語表示）を Playwright + Chromium で確認します。ffmpeg / ffprobe が必要です。
+変換ページの主な機能（調整プリセット、メタデータ削除、既存プリセット、マイプリセットの入力検証、日英の HTML と言語の切り替え）を Playwright + Chromium で確認します。ffmpeg / ffprobe と、HTML 生成の確認用に Node.js が必要です。
 
 ```sh
 pip install playwright && playwright install chromium   # 初回のみ
 python -m http.server 8765 --bind 127.0.0.1             # リポジトリのルートで
 python tests/e2e.py                                     # 別のターミナルで
 ```
+
+## 日本語版と英語版
+
+HTML は言語ごとに別のファイルです。画面を直すときは **ルートの `index.html` / `trim.html`（日本語版）だけを編集** し、
+次のコマンドで英語版を作り直します。`en/` の下のファイルは直接編集しないでください（次の生成で上書きされます）。
+
+```sh
+node tools/build-html.mjs          # en/index.html・en/trim.html を生成（日本語版の文言も i18n.js に合わせる）
+node tools/build-html.mjs --check  # 生成し忘れがないか確認（自動テストでも実行）
+```
+
+- 文言を足すときは `i18n.js` の日英両方にキーを足し、HTML の要素に `data-i18n="キー"`（文字）、`data-i18n-html`（リンクなどを含む固定文言）、
+  `data-i18n-title`、`data-i18n-placeholder` を付けます。`data-i18n` の要素の中には子要素を入れないでください（生成時に文字で置き換えます）。
+- 生成時に `<html lang>`、タイトル、説明文、canonical と hreflang（日本語・英語・x-default）、言語リンクの行き先を設定し、
+  英語版では CSS・JS・ライセンス表記へのパスを `../` に向けます。JS・CSS・`vendor/` は両方の版で共通です。
+- 右上の言語リンクで切り替えると選んだ言語を保存し、次からルートや英語版の URL を開いても、選んだ言語の版に移ります。
+- まだ選んでいない人で、ブラウザの言語がページと違うときは、上部にもう一方の版への案内を出します（自動では移りません。
+  検索エンジンがどちらの版も読めるようにするため）。案内を閉じると次から出しません。
 
 ## 設計メモ
 
@@ -232,8 +259,8 @@ node tools/build-worker.mjs   # Worker を 1 ファイルにまとめ直す
 
 ## ライセンス
 
-サイト本体（`index.html` / `app.js` / `style.css`）は MIT ライセンスです。
-同梱の `@ffmpeg/core` は GPL-2.0-or-later です。詳しくは [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)、
+サイト本体（HTML・JS・CSS）は MIT ライセンスです。
+同梱の `@ffmpeg/core` は GPL-2.0-or-later、Mediabunny は MPL-2.0、Lucide のアイコンは ISC です。詳しくは [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt)、
 各ライセンスの全文は [licenses/](licenses/) を参照してください。
 
 ### GPL の対応ソースの公開（公開前に必須）

@@ -13,6 +13,9 @@ const DICT = {
     'app.tagline': '動画・音声・画像の形式を無料で変換。ファイルはパソコンの外に送信されません',
     'lang.switch': 'English',
     'lang.switchTitle': 'Switch to English',
+    'lang.suggest': '日本語版もあります。',
+    'lang.suggestLink': '日本語で表示',
+    'lang.suggestClose': '閉じる',
 
     // エンジン
     'engine.loading': 'エンジンを読み込み中…',
@@ -97,7 +100,7 @@ const DICT = {
 
     // フッター
     'foot.1': '変換はすべてお使いのブラウザの中で行われ、ファイルが外部に送信されることはありません。とても大きなファイル（目安 1〜2GB 超）は途中で失敗することがあります。',
-    'foot.2_html': 'Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>。同梱の ffmpeg-core は GPL-2.0-or-later です（<a href="THIRD_PARTY_NOTICES.txt">ライセンス表記</a>）。',
+    'foot.2_html': 'Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>。同梱の ffmpeg-core は GPL-2.0-or-later です（<a href="{notices}">ライセンス表記</a>）。',
 
     // プリセット：グループ
     'group.video': '動画',
@@ -319,6 +322,9 @@ const DICT = {
     'app.tagline': 'Convert video, audio and image formats for free. Your files never leave your computer.',
     'lang.switch': '日本語',
     'lang.switchTitle': '日本語に切り替え',
+    'lang.suggest': 'This tool is also available in English.',
+    'lang.suggestLink': 'Open the English version',
+    'lang.suggestClose': 'Close',
 
     'engine.loading': 'Loading engine…',
     'engine.idle': 'Engine not loaded (about 31 MB)',
@@ -397,7 +403,7 @@ const DICT = {
     'info.raw': 'ffmpeg output (details)',
 
     'foot.1': 'All conversion happens inside your browser; your files are never sent anywhere. Very large files (roughly over 1–2 GB) may fail partway through.',
-    'foot.2_html': 'Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>. The bundled ffmpeg-core is licensed under GPL-2.0-or-later (<a href="THIRD_PARTY_NOTICES.txt">notices</a>).',
+    'foot.2_html': 'Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>. The bundled ffmpeg-core is licensed under GPL-2.0-or-later (<a href="{notices}">notices</a>).',
 
     'group.video': 'Video',
     'group.audio': 'Audio',
@@ -605,10 +611,12 @@ const DICT = {
   },
 };
 
-let current = 'ja';
+// 表示言語は HTML ごとに固定（日本語版はルート、英語版は en/ に置く。tools/build-html.mjs が生成）
+const pageLang = typeof document !== 'undefined' && LANGS.includes(document.documentElement.lang) ? document.documentElement.lang : 'ja';
+let current = pageLang;
 
-export function detectLang(saved) {
-  if (LANGS.includes(saved)) return saved;
+// ブラウザの言語設定から、合いそうな言語を選ぶ（日本語以外は英語）
+export function detectLang() {
   const prefs = navigator.languages?.length ? navigator.languages : [navigator.language || 'ja'];
   for (const l of prefs) {
     const base = String(l).toLowerCase().split('-')[0];
@@ -617,14 +625,16 @@ export function detectLang(saved) {
   return 'en';
 }
 
-export function setLang(lang) { current = LANGS.includes(lang) ? lang : 'ja'; }
 export function getLang() { return current; }
 
-// {name} を vars で置き換える。{in} / {out} のように vars に無いものはそのまま残す
-export function t(key, vars = {}) {
-  const s = DICT[current][key] ?? DICT.ja[key] ?? key;
+// 指定した言語の文言（HTML の生成と、もう一方の言語での案内に使う）
+export function tIn(lang, key, vars = {}) {
+  const s = DICT[lang]?.[key] ?? DICT.ja[key] ?? key;
   return s.replace(/\{(\w+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
 }
+
+// {name} を vars で置き換える。{in} / {out} のように vars に無いものはそのまま残す
+export function t(key, vars = {}) { return tIn(current, key, vars); }
 
 // 翻訳キーと差し込み値を持つエラー（表示時に現在の言語で文章化する）
 export class LocalizedError extends Error {
@@ -638,10 +648,44 @@ export class LocalizedError extends Error {
 // 静的な HTML 要素（data-i18n / data-i18n-html / data-i18n-placeholder / data-i18n-title）を翻訳
 export function applyStatic(root = document) {
   for (const e of root.querySelectorAll('[data-i18n]')) e.textContent = t(e.dataset.i18n);
-  for (const e of root.querySelectorAll('[data-i18n-html]')) e.innerHTML = t(e.dataset.i18nHtml);
+  for (const e of root.querySelectorAll('[data-i18n-html]')) e.innerHTML = t(e.dataset.i18nHtml, { notices: NOTICES_URL });
   for (const e of root.querySelectorAll('[data-i18n-placeholder]')) e.placeholder = t(e.dataset.i18nPlaceholder);
   for (const e of root.querySelectorAll('[data-i18n-title]')) e.title = t(e.dataset.i18nTitle);
-  document.documentElement.lang = current;
-  document.title = t('page.title');
-  document.querySelector('meta[name="description"]')?.setAttribute('content', t('page.description'));
+}
+
+// ライセンス表記へのリンク（日本語版・英語版のどちらのページからでも同じファイルを指す）
+const NOTICES_URL = typeof document !== 'undefined' ? new URL('./THIRD_PARTY_NOTICES.txt', import.meta.url).href : 'THIRD_PARTY_NOTICES.txt';
+
+// 言語の切り替え（別の HTML へ移動）
+// - 言語リンク（#langBtn）を押したら、選んだ言語を保存してから移動する
+// - 前に選んだ言語がこのページと違えば、そのページへ移る（ブックマークや検索から来たとき）
+// - まだ選んでいなくて、ブラウザの言語がこのページと違えば、もう一方の版を案内する
+export function initLanguage(store) {
+  const link = document.getElementById('langBtn');
+  if (!link) return;
+  const other = current === 'ja' ? 'en' : 'ja';
+  link.addEventListener('click', () => store.set('lang', other));
+  const saved = store.get('lang', null);
+  if (LANGS.includes(saved) && saved !== current) { location.replace(link.href); return; }
+  if (saved || store.get('langSuggestClosed', false) || detectLang() === current) return;
+  const box = document.createElement('div');
+  box.className = 'lang-suggest';
+  box.lang = other;
+  box.setAttribute('role', 'note');
+  const text = document.createElement('span');
+  text.textContent = tIn(other, 'lang.suggest');
+  const go = document.createElement('a');
+  go.href = link.href;
+  go.hreflang = other;
+  go.textContent = tIn(other, 'lang.suggestLink');
+  go.addEventListener('click', () => store.set('lang', other));
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.className = 'icon-only';
+  close.dataset.icon = 'x';
+  close.title = tIn(other, 'lang.suggestClose');
+  close.setAttribute('aria-label', close.title);
+  close.addEventListener('click', () => { store.set('langSuggestClosed', true); box.remove(); });
+  box.append(text, go, close);
+  document.querySelector('header')?.before(box);
 }

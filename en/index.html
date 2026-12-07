@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!--
+    Content Security Policy: 外部サーバーへの通信をすべて禁止する。
+    - connect-src 'self' blob:  … fetch/XHR は自サイトと blob: のみ（外部送信不可）
+    - script-src に blob: と 'wasm-unsafe-eval' … ffmpeg の Worker・core を blob: から起動し、WebAssembly を実行するため
+    - Worker は blob: から起動しているので、このポリシーを Worker 内にも引き継ぐ
+    - child-src blob: は worker-src 非対応の古いブラウザ向け
+    - さらに Worker 内では WebSocket/fetch 等を blob: 以外に使えないよう無効化し、ffmpeg にも -protocol_whitelist file を付けている（CSP に依存しない二重の防御）
+    GitHub Pages はレスポンスヘッダーを設定できないため <meta> で指定している（frame-ancestors 等は meta では無効）。
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; child-src blob:; connect-src 'self' blob:; img-src 'self' blob: data:; media-src blob:; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Easy Video &amp; Audio Converter — free, no upload</title>
+  <meta name="description" content="Convert video, audio and image formats for free: MP4, MP3, GIF and more. Files are never uploaded — everything runs inside your browser.">
+  <link rel="canonical" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/en/">
+  <link rel="alternate" hreflang="ja" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/">
+  <link rel="alternate" hreflang="en" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/en/">
+  <link rel="alternate" hreflang="x-default" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff6b35'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo" data-icon="clapperboard" aria-hidden="true"></span>
+      <div>
+        <h1 data-i18n="app.name">Easy Video &amp; Audio Converter</h1>
+        <p class="tagline" data-i18n="app.tagline">Convert video, audio and image formats for free. Your files never leave your computer.</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">Trim</a>
+      <a id="langBtn" class="navlink lang" data-icon="languages" href="../" hreflang="ja" lang="ja" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="日本語に切り替え">日本語</a>
+      <div id="engine" class="engine" data-state="loading">
+        <span class="dot"></span><span id="engineText">エンジンを読み込み中…</span>
+        <div class="engine-bar"><div id="engineBar"></div></div>
+      </div>
+    </div>
+  </header>
+
+  <div id="memBanner" class="mem-banner" data-icon="triangle-alert" role="status" hidden></div>
+
+  <main class="layout">
+    <section class="panel">
+      <h2><span class="step">1</span><span data-i18n="step1">Choose files</span></h2>
+      <label id="drop" class="drop" tabindex="0">
+        <input id="fileInput" type="file" multiple hidden>
+        <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
+        <span class="drop-main" data-i18n="drop.main">Drop files here, or click to choose</span>
+        <span class="drop-sub" data-i18n="drop.sub">Multiple files OK · video / audio / image</span>
+      </label>
+
+      <h2><span class="step">2</span><span data-i18n="step2">Convert to</span></h2>
+      <div class="tabs" role="tablist">
+        <button type="button" class="tab" role="tab" data-tab="quick" data-icon="star" data-i18n="tab.quick">Common tasks</button>
+        <button type="button" class="tab" role="tab" data-tab="format" data-icon="list-video" data-i18n="tab.format">By format</button>
+        <button type="button" class="tab" role="tab" data-tab="my" data-icon="bookmark" data-i18n="tab.my">My presets</button>
+      </div>
+      <div class="tab-panel" data-tab="quick">
+        <div id="quickList" class="cards" role="radiogroup"></div>
+      </div>
+      <div class="tab-panel" data-tab="format" hidden>
+        <div id="formatList" class="presets" role="radiogroup"></div>
+      </div>
+      <div class="tab-panel" data-tab="my" hidden>
+        <p id="myEmpty" class="note" data-i18n-html="my.empty_html">Set things up under “By format”, then add them with “Save as my preset” below.<br>Presets are lost if you clear your browser data, so exporting them to a file is a good idea.</p>
+        <ul id="myList" class="my-list" role="radiogroup"></ul>
+        <div class="my-tools">
+          <button type="button" id="exportBtn" class="ghost small" data-icon="download" data-i18n="my.export">Export (.json)</button>
+          <button type="button" id="importBtn" class="ghost small" data-icon="upload" data-i18n="my.import">Import</button>
+          <input id="importInput" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+
+      <p class="selected"><span data-i18n="selected">Selected: </span><b id="selectedName"></b></p>
+
+      <details id="optionsBox" class="options" open>
+        <summary data-icon="settings-2" data-i18n="options">Options</summary>
+        <div class="grid">
+          <label class="field" data-for="trim"><span data-i18n="opt.start">Start</span>
+            <input id="optStart" type="text" data-i18n-placeholder="opt.start.ph" inputmode="decimal" placeholder="e.g. 0:12 / 12.5">
+          </label>
+          <label class="field" data-for="trim"><span data-i18n="opt.end">End</span>
+            <input id="optEnd" type="text" data-i18n-placeholder="opt.end.ph" inputmode="decimal" placeholder="blank = to the end">
+          </label>
+          <label class="field" data-for="scale"><span data-i18n="opt.width">Width (px)</span>
+            <input id="optWidth" type="number" min="16" step="2">
+          </label>
+          <label class="field" data-for="long"><span data-i18n="opt.long">Resolution (long side)</span>
+            <select id="optLongEdge">
+              <option value="" data-i18n="long.orig">Original</option>
+              <option value="auto" data-i18n="long.auto">Auto (fit the size)</option>
+              <option value="3840" data-i18n="long.3840">3840px (4K)</option>
+              <option value="2560">2560px</option>
+              <option value="1920" data-i18n="long.1920">1920px (Full HD)</option>
+              <option value="1280" data-i18n="long.1280">1280px (HD)</option>
+              <option value="960">960px</option>
+              <option value="854" data-i18n="long.854">854px (480p)</option>
+              <option value="640">640px</option>
+            </select>
+            <span class="hint" data-i18n="opt.long.hint">Height for vertical videos. Never upscales</span>
+          </label>
+          <label class="field" data-for="vfps"><span data-i18n="opt.vfps">Frame rate</span>
+            <select id="optVfps">
+              <option value="" data-i18n="vfps.orig">Original</option>
+              <option value="60">60 fps</option>
+              <option value="30">30 fps</option>
+              <option value="24">24 fps</option>
+              <option value="15">15 fps</option>
+            </select>
+          </label>
+          <label class="field" data-for="crf"><span><span data-i18n="opt.crf">Quality</span> <output id="crfOut"></output></span>
+            <input id="optCrf" type="range" min="18" max="36" value="23">
+            <span class="hint" data-i18n="opt.crf.hint">Further left = higher quality, larger file</span>
+          </label>
+          <label class="field" data-for="fps"><span data-i18n="opt.fps">Frame rate</span>
+            <input id="optFps" type="number" min="1" max="60" value="12">
+          </label>
+          <label class="field" data-for="imgq"><span data-i18n="opt.imgq">Image quality (1-100)</span>
+            <input id="optImgQ" type="number" min="1" max="100" step="1" value="80">
+            <span class="hint" data-i18n="opt.imgq.hint">Higher = better quality, larger file</span>
+          </label>
+          <label class="field" data-for="abr"><span data-i18n="opt.abr">Audio bitrate</span>
+            <select id="optAbr">
+              <option value="96k">96 kbps</option>
+              <option value="128k">128 kbps</option>
+              <option value="160k">160 kbps</option>
+              <option value="192k" selected>192 kbps</option>
+              <option value="256k">256 kbps</option>
+              <option value="320k">320 kbps</option>
+            </select>
+          </label>
+          <label class="field" data-for="target"><span data-i18n="opt.target">Target size (MB)</span>
+            <input id="optTarget" type="number" min="1" step="1" value="10">
+            <span class="hint" data-i18n="opt.target.hint">e.g. Discord 10 MB, Gmail 25 MB</span>
+          </label>
+          <label class="field" data-for="split"><span data-i18n="opt.splitBy">Split by</span>
+            <select id="optSplitBy">
+              <option value="time" data-i18n="split.byTime">Fixed length</option>
+              <option value="count" data-i18n="split.byCount">N equal parts</option>
+            </select>
+          </label>
+          <label class="field" data-for="split" data-split="time"><span data-i18n="opt.splitTime">Length of each part</span>
+            <input id="optSplitTime" type="text" value="1:00" data-i18n-placeholder="opt.splitTime.ph" inputmode="decimal" placeholder="e.g. 1:00 / 30 (seconds)">
+          </label>
+          <label class="field" data-for="split" data-split="count"><span data-i18n="opt.splitCount">Number of parts</span>
+            <input id="optSplitCount" type="number" min="2" max="100" step="1" value="2">
+          </label>
+          <label class="field check wide" data-for="split">
+            <input id="optSplitExact" type="checkbox"> <span data-i18n="opt.splitExact">Exact cuts (re-encodes, slower)</span>
+          </label>
+          <p class="field wide hint" data-for="split" data-i18n="opt.split.hint">When off, files are split quickly without re-encoding. Video is cut at keyframes, so boundaries may shift by a few seconds.</p>
+          <label class="field check" data-for="mute">
+            <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">Remove audio</span>
+          </label>
+          <label class="field" data-for="adjust"><span data-i18n="opt.rotate">Rotate / flip</span>
+            <select id="optRotate">
+              <option value="none" data-i18n="rotate.none">None</option>
+              <option value="cw" data-i18n="rotate.cw">90° right</option>
+              <option value="ccw" data-i18n="rotate.ccw">90° left</option>
+              <option value="r180" data-i18n="rotate.r180">180°</option>
+              <option value="hflip" data-i18n="rotate.hflip">Flip horizontally</option>
+            </select>
+            <span class="hint" data-i18n="opt.rotate.hint">Not used for audio-only files</span>
+          </label>
+          <label class="field" data-for="adjust"><span data-i18n="opt.speed">Speed</span>
+            <select id="optSpeed">
+              <option value="0.5">0.5x</option>
+              <option value="0.75">0.75x</option>
+              <option value="1" selected data-i18n="speed.normal">1.0x (normal)</option>
+              <option value="1.25">1.25x</option>
+              <option value="1.5">1.5x</option>
+              <option value="2">2.0x</option>
+            </select>
+          </label>
+          <label class="field" data-for="adjust"><span data-i18n="opt.volume">Volume</span>
+            <select id="optVolume">
+              <option value="keep" data-i18n="volume.keep">No change</option>
+              <option value="norm" data-i18n="volume.norm">Auto level (normalize)</option>
+              <option value="up" data-i18n="volume.up">Louder (+6 dB)</option>
+              <option value="down" data-i18n="volume.down">Quieter (−6 dB)</option>
+            </select>
+          </label>
+          <label class="field check wide" data-for="fast">
+            <input id="optFast" type="checkbox" checked> <span data-i18n="opt.fast">Use fast conversion (WebCodecs)</span>
+            <span class="hint" data-i18n="opt.fast.hint">Uses the encoder built into your browser, which is much faster. Falls back to the normal conversion when a file or browser is not supported</span>
+          </label>
+          <label class="field check wide" data-for="meta">
+            <input id="optStripMeta" type="checkbox"> <span data-i18n="opt.stripMeta">Remove metadata (shooting info)</span>
+            <span class="hint" data-i18n="opt.stripMeta.hint">Leaves out date, location, device model and similar details</span>
+          </label>
+          <label class="field wide" data-for="custom"><span data-i18n-html="opt.custom_html">ffmpeg arguments (<code>{in}</code> and <code>{out}</code> are replaced)</span>
+            <input id="optCustom" type="text" value="-i {in} -c:v libx264 -preset veryfast -crf 23 -c:a aac {out}" spellcheck="false">
+          </label>
+          <label class="field" data-for="custom"><span data-i18n="opt.customExt">Output extension</span>
+            <input id="optCustomExt" type="text" value="mp4" spellcheck="false">
+          </label>
+        </div>
+        <div class="save-row">
+          <button type="button" id="saveMyBtn" class="ghost small" data-icon="bookmark-plus" data-i18n="opt.save">Save as my preset</button>
+        </div>
+      </details>
+
+      <div class="actions">
+        <button id="runBtn" class="primary" data-icon="play" disabled>変換する</button>
+        <button id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">Cancel</button>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2><span class="step">3</span><span data-i18n="step3">Queue</span>
+        <button type="button" id="clearBtn" class="ghost small h2-action" data-icon="trash-2" data-i18n="btn.clear">Clear list</button></h2>
+      <ul id="queue" class="queue">
+        <li class="empty" data-i18n="queue.empty">No files yet</li>
+      </ul>
+      <details class="log">
+        <summary data-icon="terminal" data-i18n="log">ffmpeg log</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p data-i18n="foot.1">All conversion happens inside your browser; your files are never sent anywhere. Very large files (roughly over 1–2 GB) may fail partway through.</p>
+    <p data-i18n-html="foot.2_html">Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>. The bundled ffmpeg-core is licensed under GPL-2.0-or-later (<a href="../THIRD_PARTY_NOTICES.txt">notices</a>).</p>
+  </footer>
+
+  <script type="module" src="../app.js"></script>
+</body>
+</html>

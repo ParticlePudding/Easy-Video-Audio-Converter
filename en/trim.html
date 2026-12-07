@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- CSP は index.html と同じ（外部への通信をすべて禁止）。説明は index.html を参照 -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' blob: 'wasm-unsafe-eval'; worker-src blob:; child-src blob:; connect-src 'self' blob:; img-src 'self' blob: data:; media-src blob:; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trim — Easy Video &amp; Audio Converter</title>
+  <meta name="description" content="Cut video and audio while looking at the waveform. Files are never uploaded — everything runs in your browser.">
+  <link rel="canonical" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/en/trim.html">
+  <link rel="alternate" hreflang="ja" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/trim.html">
+  <link rel="alternate" hreflang="en" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/en/trim.html">
+  <link rel="alternate" hreflang="x-default" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/trim.html">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff6b35'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
+  <link rel="stylesheet" href="../style.css">
+</head>
+<body class="trim-page">
+  <header class="top trim-top">
+    <div class="brand">
+      <span class="logo" data-icon="scissors" aria-hidden="true"></span>
+      <div>
+        <h1 data-i18n="trim.title">Trim</h1>
+        <p class="tagline" data-i18n="trim.tagline">Pick a range on the waveform and cut video or audio. Your files never leave your computer.</p>
+      </div>
+    </div>
+    <div class="top-right">
+      <a class="navlink" href="index.html" data-icon="arrow-left" data-i18n="nav.toConvert">Converter</a>
+      <a id="langBtn" class="navlink lang" data-icon="languages" href="../trim.html" hreflang="ja" lang="ja" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="日本語に切り替え">日本語</a>
+      <details class="log-pop">
+        <summary data-icon="terminal" data-i18n="log">ffmpeg log</summary>
+        <pre id="log"></pre>
+      </details>
+      <a class="navlink subtle head-license" data-icon="scale" href="../THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">Licenses</a>
+      <div id="engine" class="engine" data-state="idle">
+        <span class="dot"></span><span id="engineText"></span>
+        <div class="engine-bar"><div id="engineBar"></div></div>
+      </div>
+    </div>
+  </header>
+
+  <div id="memBanner" class="mem-banner" data-icon="triangle-alert" role="status" hidden></div>
+
+  <main class="trim-main">
+    <label id="drop" class="drop trim-drop" tabindex="0">
+      <input id="fileInput" type="file" accept="video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
+      <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
+      <span class="drop-main" data-i18n="trim.drop">Drop a file here, or click to choose</span>
+      <span class="drop-sub" data-i18n="trim.dropSub">Video (MP4, etc.) or audio (MP3 / WAV, etc.)</span>
+    </label>
+
+    <div id="editor" class="trim-editor" hidden>
+      <div class="trim-file">
+        <b id="fileName"></b>
+        <span class="trim-file-meta"><span id="fileMeta" class="muted"></span>
+        <span id="fpsInfo" class="muted frame-only" hidden></span>
+        <span id="fileWarn" class="file-warn" data-icon="triangle-alert" hidden></span></span>
+        <button type="button" id="openOther" class="ghost small" data-icon="folder-open" data-i18n="trim.openOther">Open another file</button>
+      </div>
+
+      <div class="trim-stage">
+        <video id="video" playsinline preload="auto" hidden></video>
+        <audio id="audio" preload="auto" hidden></audio>
+        <output id="stagePos" class="stage-pos" aria-hidden="true"></output>
+        <p id="noPlay" class="info-note" hidden data-i18n="trim.noPlay">Your browser cannot play this format. You can still set the range with the waveform and numbers, and export.</p>
+      </div>
+
+      <aside class="trim-side">
+        <div class="trim-length" aria-live="polite">
+          <span class="trim-length-label" data-i18n="trim.selLength">Selection</span>
+          <div class="trim-length-nums">
+            <span><output id="lenBig">0.00</output><span class="unit" data-i18n="trim.sec">s</span></span>
+            <span class="trim-len-frames frame-only" hidden><output id="lenFramesBig">0</output><span class="unit" data-i18n="trim.frames">frames</span></span>
+          </div>
+        </div>
+        <div class="trim-export">
+          <div class="trim-export-row">
+            <label class="field"><span data-i18n="trim.format">Export as</span>
+              <select id="fmt"></select>
+            </label>
+            <label class="field" id="qualityField"><span data-i18n="trim.quality">Quality</span>
+              <select id="quality">
+                <option value="18" data-i18n="trim.qHigh">High (CRF 18, near-original look)</option>
+                <option value="23" selected data-i18n="trim.qStd">Standard (CRF 23)</option>
+                <option value="28" data-i18n="trim.qLow">Small (CRF 28, smaller file)</option>
+              </select>
+              <span class="hint" data-i18n="trim.quality.hint">Resolution and frame rate stay the same. Re-encoded to H.264 (lower CRF = higher quality, larger file)</span>
+            </label>
+          </div>
+          <div class="trim-export-row">
+            <label class="field" id="abrField"><span data-i18n="opt.abr">Audio bitrate</span>
+              <select id="abr">
+                <option value="128k">128 kbps</option>
+                <option value="192k" selected>192 kbps</option>
+                <option value="320k">320 kbps</option>
+              </select>
+            </label>
+            <label class="check" id="muteField"><input type="checkbox" id="mute"> <span data-i18n="opt.mute">Remove audio</span></label>
+          </div>
+          <div class="trim-export-actions">
+            <button type="button" id="exportBtn" class="primary" data-icon="download" data-i18n="trim.export">Export</button>
+            <button type="button" id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">Cancel</button>
+          </div>
+          <div id="exportStatus" class="trim-status" aria-live="polite"></div>
+        </div>
+      </aside>
+
+      <div class="trim-toolbar">
+        <div class="trim-transport">
+          <button type="button" id="playSel" class="primary small" data-icon="play" data-i18n="trim.playSel">Play selection</button>
+          <button type="button" id="playAll" class="ghost small" data-icon="play" data-i18n="trim.play">Play</button>
+          <label class="check"><input type="checkbox" id="loop"> <span data-i18n="trim.loop">Loop</span></label>
+          <label class="check stick-toggle"><input type="checkbox" id="stickyPreview" checked> <span data-i18n="trim.stickyPreview">Pin preview to top</span></label>
+          <span class="trim-len-mini"><span data-i18n="trim.selLength">Selection</span> <output id="lenMini">0.00</output><span data-i18n="trim.sec">s</span><span class="frame-only" hidden> / <output id="lenMiniF">0</output>f</span></span>
+          <span class="trim-time"><span data-i18n="trim.position">Position</span> <output id="posOut">0.00</output><span class="frame-only" hidden> ・ <span data-i18n="trim.frameShort">frame</span> <output id="posFrame">0</output></span></span>
+        </div>
+        <div class="trim-zoom">
+          <button type="button" id="zoomOut" class="ghost small icon-only" data-icon="zoom-out" data-i18n-title="trim.zoomOut" title="Zoom out"></button>
+          <input type="range" id="zoom" min="0" max="1000" value="0" data-i18n-title="trim.zoom" title="Zoom (Ctrl + wheel also works)">
+          <button type="button" id="zoomIn" class="ghost small icon-only" data-icon="zoom-in" data-i18n-title="trim.zoomIn" title="Zoom in"></button>
+          <button type="button" id="zoomFit" class="ghost small" data-icon="maximize-2" data-i18n="trim.fit">Fit</button>
+        </div>
+      </div>
+
+      <div id="tl" class="trim-tl" tabindex="0" data-i18n-title="trim.tlHelp" title="Drag handles to set start/end, drag inside to move, drag outside to make a new range, click to move the playhead">
+        <div id="tlInner"><canvas id="wave"></canvas></div>
+        <p id="waveNote" class="trim-wave-note" hidden></p>
+      </div>
+
+      <div class="trim-range">
+        <div class="trim-edge">
+          <div class="trim-edge-head">
+            <span class="trim-label" data-i18n="trim.start">Start</span>
+            <button type="button" id="setStart" class="ghost small" data-icon="arrow-right-to-line" data-i18n="trim.setStart">Set start here</button>
+          </div>
+          <div class="trim-edge-line">
+            <button type="button" class="ghost small" data-nudge="start" data-d="-0.1">−0.1</button>
+            <input type="number" id="startIn" step="0.1" min="0" inputmode="decimal">
+            <button type="button" class="ghost small" data-nudge="start" data-d="0.1">+0.1</button>
+            <span class="unit" data-i18n="trim.sec">s</span>
+          </div>
+          <div class="trim-edge-line frame-group frame-only" hidden data-i18n-title="trim.frameHint" title="Frames are counted from 0. The end frame is exclusive (the range stops just before it), so length = end − start.">
+            <button type="button" class="ghost small" data-fnudge="start" data-d="-1">−1f</button>
+            <input type="number" id="startF" class="frame-in" step="1" min="0" inputmode="numeric">
+            <button type="button" class="ghost small" data-fnudge="start" data-d="1">+1f</button>
+            <span class="unit" data-i18n="trim.frameUnit">f</span>
+          </div>
+        </div>
+        <div class="trim-edge">
+          <div class="trim-edge-head">
+            <span class="trim-label" data-i18n="trim.end">End</span>
+            <button type="button" id="setEnd" class="ghost small" data-icon="arrow-left-to-line" data-i18n="trim.setEnd">Set end here</button>
+          </div>
+          <div class="trim-edge-line">
+            <button type="button" class="ghost small" data-nudge="end" data-d="-0.1">−0.1</button>
+            <input type="number" id="endIn" step="0.1" min="0" inputmode="decimal">
+            <button type="button" class="ghost small" data-nudge="end" data-d="0.1">+0.1</button>
+            <span class="unit" data-i18n="trim.sec">s</span>
+          </div>
+          <div class="trim-edge-line frame-group frame-only" hidden data-i18n-title="trim.frameHint" title="Frames are counted from 0. The end frame is exclusive (the range stops just before it), so length = end − start.">
+            <button type="button" class="ghost small" data-fnudge="end" data-d="-1">−1f</button>
+            <input type="number" id="endF" class="frame-in" step="1" min="0" inputmode="numeric">
+            <button type="button" class="ghost small" data-fnudge="end" data-d="1">+1f</button>
+            <span class="unit" data-i18n="trim.frameUnit">f</span>
+          </div>
+        </div>
+        <div class="trim-edge">
+          <div class="trim-edge-head">
+            <span class="trim-label" data-i18n="trim.length">Length</span>
+            <span class="hint" data-i18n="trim.lengthHint">Keeps the start and moves the end</span>
+          </div>
+          <div class="trim-edge-line">
+            <button type="button" class="ghost small" data-nudge="len" data-d="-0.1">−0.1</button>
+            <input type="number" id="lenIn" step="0.1" min="0.1" inputmode="decimal">
+            <button type="button" class="ghost small" data-nudge="len" data-d="0.1">+0.1</button>
+            <span class="unit" data-i18n="trim.sec">s</span>
+          </div>
+          <div class="trim-edge-line frame-group frame-only" hidden data-i18n-title="trim.frameHint" title="Frames are counted from 0. The end frame is exclusive (the range stops just before it), so length = end − start.">
+            <button type="button" class="ghost small" data-fnudge="len" data-d="-1">−1f</button>
+            <input type="number" id="lenF" class="frame-in" step="1" min="1" inputmode="numeric">
+            <button type="button" class="ghost small" data-fnudge="len" data-d="1">+1f</button>
+            <span class="unit" data-i18n="trim.frameUnit">f</span>
+          </div>
+        </div>
+        <div class="trim-range-foot">
+          <label class="check"><span data-i18n="trim.snap">Snap dragging to</span> <select id="snap"></select></label>
+          <span class="hint trim-keys" data-i18n="trim.keys" data-i18n-title="trim.keys" title="Keys: Space play/pause · ← → move 0.1 s (Shift: 1 s) · I / O set start / end · , / . previous / next frame (video) · P play selection · L loop · Home / End jump to start / end">Keys: Space play/pause · ← → move 0.1 s (Shift: 1 s) · I / O set start / end · , / . previous / next frame (video) · P play selection · L loop · Home / End jump to start / end</span>
+        </div>
+      </div>
+    </div>
+    <p class="trim-foot"><a href="../THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">Licenses</a></p>
+  </main>
+
+  <script type="module" src="../trim.js"></script>
+</body>
+</html>

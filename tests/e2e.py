@@ -11,6 +11,7 @@ import asyncio, base64, json, os, re, subprocess, sys, tempfile
 from playwright.async_api import async_playwright
 
 URL = os.environ.get('E2E_URL', 'http://127.0.0.1:8765/')
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = tempfile.mkdtemp(prefix='kantan-e2e-')
 results = []
 COUNTER = [0]   # 出力ファイル名の連番
@@ -373,11 +374,46 @@ async def main():
         vals = await page.evaluate("[optRotate.value, optSpeed.value, optVolume.value, optStripMeta.checked]")
         ok('起動時：マイプリセットの不正値は捨て、正しい値（volume=up）だけ使う', vals == ['none', '1', 'up', False], vals)
 
-        # --- 英語表示 ---------------------------------------------------------
+        # --- 日英の HTML ------------------------------------------------------
+        r = subprocess.run(['node', 'tools/build-html.mjs', '--check'], cwd=ROOT, capture_output=True, text=True)
+        ok('日英の HTML が i18n.js と一致（tools/build-html.mjs --check）', r.returncode == 0, r.stderr.strip())
         await page.click('#langBtn')
+        await page.wait_for_url('**/en/')
+        await page.wait_for_selector('#quickList .card', state='attached')
         label = await page.eval_on_selector('[data-id="q-adjust"] b', 'e => e.textContent')
         opts = await page.eval_on_selector_all('#optVolume option', 'x => x.map(o => o.textContent)')
-        ok('英語：カード名と選択肢が英語になる', label == 'Adjust video & audio' and opts[1] == 'Auto level (normalize)', (label, opts))
+        ok('英語版：カード名と選択肢が英語', label == 'Adjust video & audio' and opts[1] == 'Auto level (normalize)', (label, opts))
+        head = await page.evaluate("[document.documentElement.lang, document.title, document.querySelector('h1').textContent]")
+        ok('英語版：lang・タイトル・見出しが英語', head[0] == 'en' and 'Converter' in head[1] and head[2] == 'Easy Video & Audio Converter', head)
+        css = await page.evaluate("getComputedStyle(document.querySelector('.panel')).borderRadius")
+        ok('英語版：CSS（../style.css）が読める', css == '24px', css)
+        await page.goto(URL + 'index.html')
+        await page.wait_for_url('**/en/')
+        ok('英語を選んだ後にルートを開くと英語版へ移る', page.url.endswith('/en/'), page.url)
+        await page.click('#langBtn')
+        await page.wait_for_url(lambda u: not u.rstrip('/').endswith('/en') and '/en/' not in u)
+        ok('英語版から日本語版へ戻れる（選択も日本語に）', await page.evaluate("document.documentElement.lang") == 'ja', page.url)
+        await page.goto(URL + 'en/trim.html')
+        await page.wait_for_url('**/trim.html')
+        tl = await page.evaluate("[location.pathname, document.documentElement.lang, document.getElementById('langBtn').getAttribute('href')]")
+        ok('トリミング：日本語を選んでいれば日本語版へ、言語リンクは en/trim.html', tl[0].endswith('/trim.html') and '/en/' not in tl[0] and tl[1] == 'ja' and tl[2] == 'en/trim.html', tl)
+
+        # ブラウザが英語で、まだ選んでいない人には英語版を案内する（自動では移らない）
+        ctx2 = await b.new_context(bypass_csp=True, locale='en-US')
+        p2 = await ctx2.new_page()
+        await p2.goto(URL + 'index.html')
+        await p2.wait_for_selector('.lang-suggest')
+        sug = await p2.evaluate("[document.documentElement.lang, document.querySelector('.lang-suggest a').textContent, document.querySelector('.lang-suggest a').getAttribute('href')]")
+        ok('英語ブラウザ：日本語版に英語版の案内を出す', sug[:2] == ['ja', 'Open the English version'] and sug[2].endswith('/en/'), sug)
+        await p2.click('.lang-suggest button')
+        await p2.reload()
+        await p2.wait_for_selector('#quickList .card', state='attached')
+        n = await p2.evaluate("document.querySelectorAll('.lang-suggest').length")
+        ok('案内を閉じたら次から出さない', n == 0, n)
+        await p2.goto(URL + 'en/trim.html')
+        await p2.wait_for_selector('#drop')
+        ok('英語版のトリミングは案内なしでそのまま表示', await p2.evaluate("document.documentElement.lang + document.querySelectorAll('.lang-suggest').length") == 'en0')
+        await ctx2.close()
         await b.close()
 
     failed = [r for r in results if not r[1]]

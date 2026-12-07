@@ -812,3 +812,13 @@ summary[data-icon]::before, .file-warn[data-icon]::before, .job-warn[data-icon]:
   .trim-len-frames output { font-size: 1.4rem; }
   #qualityField .hint { font-size: .7rem; line-height: 1.35; }
 }
+
+/* もう一方の言語版の案内（ブラウザの言語がページと違い、まだ選んでいないとき） */
+.lang-suggest {
+  max-width: 1180px; margin: 12px auto 0; padding: 6px 8px 6px 16px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  border-radius: 12px; background: var(--md-secondary-container); color: var(--md-on-secondary-container); font-size: .88rem;
+}
+body.trim-page .lang-suggest { max-width: 1400px; width: calc(100% - 40px); flex: none; }
+.lang-suggest a { color: inherit; font-weight: 500; }
+.lang-suggest button { margin-left: auto; min-height: 32px; width: 32px; padding: 0; border: none; background: transparent; color: inherit; }
+.lang-suggest button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }

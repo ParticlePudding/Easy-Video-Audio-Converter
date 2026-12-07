@@ -1,5 +1,5 @@
 import { FFmpeg } from './vendor/ffmpeg/index.js';
-import { t, setLang, getLang, detectLang, applyStatic, LocalizedError } from './i18n.js';
+import { t, initLanguage, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
 import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
@@ -1439,28 +1439,9 @@ const IS_TOUCH = matchMedia('(pointer: coarse)').matches;
 const LAZY_ENGINE = IS_TOUCH || navigator.connection?.saveData === true;
 if (IS_TOUCH) document.querySelector('.drop-main').dataset.i18n = 'drop.mainTouch';
 
-// 言語：保存値 → ブラウザの設定 の順に決める
-setLang(detectLang(store.get('lang', null)));
+// 言語：ページ（日本語版／英語版）ごとに固定。前に選んだ言語と違えばそちらへ移る
+initLanguage(store);
 applyStatic();
-const langBtn = document.getElementById('langBtn');
-langBtn.addEventListener('click', () => {
-  setLang(getLang() === 'ja' ? 'en' : 'ja');
-  store.set('lang', getLang());
-  refreshLanguage();
-});
-
-// 表示中の文言をすべて現在の言語で描き直す
-function refreshLanguage() {
-  applyStatic();
-  renderQuick();
-  renderFormats();
-  renderMy();               // updateSelectionUI も呼ばれる
-  el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
-  el.engine.title = el.engine.title ? t(`${engineStatus.key}Long`) : '';
-  for (const j of jobs) { renderJobStatus(j); renderJobWarn(j); }
-  renderMemBanner();
-  updateRunButton();
-}
 
 myPresets = sanitizePresets(store.get('mypresets', []));
 renderMemBanner();

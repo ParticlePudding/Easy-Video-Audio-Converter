@@ -16,6 +16,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>かんたん動画・音声変換 — アップロード不要・無料</title>
   <meta name="description" content="動画・音声・画像の形式を無料で変換。MP4・MP3・GIFなどに対応。ファイルはアップロードされず、ブラウザの中だけで処理します。">
+  <link rel="canonical" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/">
+  <link rel="alternate" hreflang="ja" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/">
+  <link rel="alternate" hreflang="en" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/en/">
+  <link rel="alternate" hreflang="x-default" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23ff6b35'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
   <link rel="stylesheet" href="style.css">
 </head>
@@ -30,7 +34,7 @@
     </div>
     <div class="top-right">
       <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">トリミング</a>
-      <button type="button" id="langBtn" class="ghost small lang" data-icon="languages" data-i18n="lang.switch" data-i18n-title="lang.switchTitle">English</button>
+      <a id="langBtn" class="navlink lang" data-icon="languages" href="en/" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a>
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText">エンジンを読み込み中…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -63,7 +67,7 @@
         <div id="formatList" class="presets" role="radiogroup"></div>
       </div>
       <div class="tab-panel" data-tab="my" hidden>
-        <p id="myEmpty" class="note" data-i18n-html="my.empty_html"></p>
+        <p id="myEmpty" class="note" data-i18n-html="my.empty_html">「形式を指定」で設定を作り、下の「マイプリセットに保存」で追加できます。<br>ブラウザのデータを消すと保存した設定も消えるので、エクスポートでファイルに書き出しておくと安心です。</p>
         <ul id="myList" class="my-list" role="radiogroup"></ul>
         <div class="my-tools">
           <button type="button" id="exportBtn" class="ghost small" data-icon="download" data-i18n="my.export">エクスポート（.json）</button>
@@ -78,10 +82,10 @@
         <summary data-icon="settings-2" data-i18n="options">オプション</summary>
         <div class="grid">
           <label class="field" data-for="trim"><span data-i18n="opt.start">開始位置</span>
-            <input id="optStart" type="text" data-i18n-placeholder="opt.start.ph" inputmode="decimal">
+            <input id="optStart" type="text" data-i18n-placeholder="opt.start.ph" inputmode="decimal" placeholder="例 0:12 / 12.5">
           </label>
           <label class="field" data-for="trim"><span data-i18n="opt.end">終了位置</span>
-            <input id="optEnd" type="text" data-i18n-placeholder="opt.end.ph" inputmode="decimal">
+            <input id="optEnd" type="text" data-i18n-placeholder="opt.end.ph" inputmode="decimal" placeholder="空欄＝最後まで">
           </label>
           <label class="field" data-for="scale"><span data-i18n="opt.width">横幅（px）</span>
             <input id="optWidth" type="number" min="16" step="2">
@@ -141,15 +145,15 @@
             </select>
           </label>
           <label class="field" data-for="split" data-split="time"><span data-i18n="opt.splitTime">1つの長さ</span>
-            <input id="optSplitTime" type="text" value="1:00" data-i18n-placeholder="opt.splitTime.ph" inputmode="decimal">
+            <input id="optSplitTime" type="text" value="1:00" data-i18n-placeholder="opt.splitTime.ph" inputmode="decimal" placeholder="例 1:00 / 30（秒）">
           </label>
           <label class="field" data-for="split" data-split="count"><span data-i18n="opt.splitCount">分割数</span>
             <input id="optSplitCount" type="number" min="2" max="100" step="1" value="2">
           </label>
           <label class="field check wide" data-for="split">
-            <input id="optSplitExact" type="checkbox"> <span data-i18n="opt.splitExact">ぴったり分割</span>
+            <input id="optSplitExact" type="checkbox"> <span data-i18n="opt.splitExact">ぴったり分割（再エンコードするので遅い）</span>
           </label>
-          <p class="field wide hint" data-for="split" data-i18n="opt.split.hint"></p>
+          <p class="field wide hint" data-for="split" data-i18n="opt.split.hint">オフのときは再エンコードせずに高速で分割します。映像はキーフレーム単位で区切られるため、境目が数秒ずれることがあります。</p>
           <label class="field check" data-for="mute">
             <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">音声を削除</span>
           </label>
@@ -189,7 +193,7 @@
             <input id="optStripMeta" type="checkbox"> <span data-i18n="opt.stripMeta">撮影情報（メタデータ）を削除</span>
             <span class="hint" data-i18n="opt.stripMeta.hint">撮影日時・位置情報・機種名などを出力に残しません</span>
           </label>
-          <label class="field wide" data-for="custom"><span data-i18n-html="opt.custom_html"></span>
+          <label class="field wide" data-for="custom"><span data-i18n-html="opt.custom_html">ffmpeg 引数（<code>{in}</code> と <code>{out}</code> が置き換わります）</span>
             <input id="optCustom" type="text" value="-i {in} -c:v libx264 -preset veryfast -crf 23 -c:a aac {out}" spellcheck="false">
           </label>
           <label class="field" data-for="custom"><span data-i18n="opt.customExt">出力拡張子</span>
@@ -221,8 +225,8 @@
   </main>
 
   <footer class="foot">
-    <p data-i18n="foot.1"></p>
-    <p data-i18n-html="foot.2_html"></p>
+    <p data-i18n="foot.1">変換はすべてお使いのブラウザの中で行われ、ファイルが外部に送信されることはありません。とても大きなファイル（目安 1〜2GB 超）は途中で失敗することがあります。</p>
+    <p data-i18n-html="foot.2_html">Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>。同梱の ffmpeg-core は GPL-2.0-or-later です（<a href="THIRD_PARTY_NOTICES.txt">ライセンス表記</a>）。</p>
   </footer>
 
   <script type="module" src="app.js"></script>
