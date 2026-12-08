@@ -64,6 +64,18 @@ def make_media():
        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', m['portrait'])
     m['png'] = os.path.join(WORK, 'pic.png')
     ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360', '-frames:v', '1', m['png'])
+    # ジャケット画像付きの MP3、画像なしの MP3、ジャケット画像（サムネイル）付きの MP4
+    cover = os.path.join(WORK, 'cover-300.png')
+    ff('-f', 'lavfi', '-i', 'color=c=red:size=300x300', '-frames:v', '1', cover)
+    m['cover_mp3'] = os.path.join(WORK, 'cover-song.mp3')
+    ff('-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-i', cover, '-map', '0:a', '-map', '1:v',
+       '-c:a', 'libmp3lame', '-b:a', '128k', '-c:v', 'png', '-disposition:v', 'attached_pic', '-id3v2_version', '3', m['cover_mp3'])
+    m['plain_mp3'] = os.path.join(WORK, 'plain-song.mp3')
+    ff('-f', 'lavfi', '-i', 'sine=frequency=440:duration=4', '-c:a', 'libmp3lame', '-b:a', '128k', m['plain_mp3'])
+    m['cover_mp4'] = os.path.join(WORK, 'thumb-video.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=duration=3', '-i', cover,
+       '-map', '0:v', '-map', '1:a', '-map', '2:v', '-c:v:0', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:v:1', 'png',
+       '-disposition:v:1', 'attached_pic', '-shortest', m['cover_mp4'])
     return m
 
 
@@ -270,6 +282,24 @@ async def main():
         ok('動画・音声を調整する：音声 96k を反映', out and abs(int(a.get('bit_rate', 0)) - 96000) < 15000, (a.get('bit_rate'), st))
         log = await page.eval_on_selector('#log', 'e => e.textContent')
         ok('動画・音声を調整する：CRF 30 を反映', '-crf 30' in log)
+
+        # --- 映像のないファイル・ジャケット画像 -----------------------------------
+        noVideo = 'このファイルには映像がありません'
+        out, st = await convert(page, media['cover_mp3'], 'q-mp4', {'#optStart': '', '#optEnd': '', '#optMute': False})
+        ok('ジャケット画像付き MP3 を「MP4に変換」→ 映像がない旨の案内', out is None and noVideo in st, st)
+        out, st = await convert(page, media['plain_mp3'], 'q-light')
+        ok('画像なし MP3 を「動画を軽くする」→ 映像がない旨の案内', out is None and noVideo in st, st)
+        out, st = await convert(page, media['cover_mp3'], 'q-gif')
+        ok('ジャケット画像付き MP3 を「GIFアニメを作る」→ 映像がない旨の案内', out is None and noVideo in st, st)
+        out, st = await convert(page, media['cover_mp4'], 'q-mp4', {'#optFast': False})
+        vs = [x for x in probe(out)['streams'] if x['codec_type'] == 'video'] if out else []
+        ok('サムネイル画像付き MP4 は本来の映像（320x240）を変換し、画像は入れない',
+           len(vs) == 1 and (vs[0].get('width'), vs[0].get('height')) == (320, 240), (st, [(x.get('codec_name'), x.get('width')) for x in vs]))
+        out, st = await convert(page, media['cover_mp3'], 'q-mp3')
+        ok('ジャケット画像付き MP3 は「音声を取り出す」なら変換できる', out is not None, st)
+        await page.click('[data-id="q-mp4"]')
+        if await page.is_visible('#optFast'):
+            await page.set_checked('#optFast', True)
 
         # --- WebCodecs による高速変換 -------------------------------------------
         # この環境（Linux の Chromium）は AAC をエンコードできないので、音声を出さない変換で確かめる

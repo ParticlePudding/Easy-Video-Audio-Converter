@@ -33,19 +33,19 @@ const videoFilters = (o) => [...(o.vfps ? [`fps=${o.vfps}`] : []), o.longEdge ? 
 // --- よく使う（一般向け） ---------------------------------------------------
 const QUICK = [
   {
-    id: 'q-mp4', icon: 'film', label: '@q-mp4.label', desc: '@q-mp4.desc',
+    id: 'q-mp4', icon: 'film', label: '@q-mp4.label', desc: '@q-mp4.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '', vfps: '', crf: '23', abr: '160k', mute: false }, fast: true,
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
-    id: 'q-light', icon: 'feather', label: '@q-light.label', desc: '@q-light.desc',
+    id: 'q-light', icon: 'feather', label: '@q-light.label', desc: '@q-light.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '1280', vfps: '', crf: '28', abr: '96k', mute: false }, fast: true,
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
-    id: 'q-size', icon: 'package', label: '@q-size.label', desc: '@q-size.desc',
+    id: 'q-size', icon: 'package', label: '@q-size.label', desc: '@q-size.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'target', 'long', 'vfps', 'mute'], needsDuration: true,
     defaults: { target: '10', longEdge: 'auto', vfps: '', mute: false },
     args: (o, info) => {
@@ -64,7 +64,7 @@ const QUICK = [
     },
   },
   {
-    id: 'q-sns', icon: 'smartphone', label: '@q-sns.label', desc: '@q-sns.desc',
+    id: 'q-sns', icon: 'smartphone', label: '@q-sns.label', desc: '@q-sns.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '1920', vfps: '30', crf: '23', abr: '128k', mute: false, stripMeta: true }, fast: { sampleRate: 44100 },
     args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), '-profile:v', 'high',
@@ -76,7 +76,7 @@ const QUICK = [
     args: (o) => ['-vn', '-c:a', 'libmp3lame', '-b:a', o.abr],
   },
   {
-    id: 'q-gif', icon: 'image-play', label: '@q-gif.label', desc: '@q-gif.desc',
+    id: 'q-gif', icon: 'image-play', label: '@q-gif.label', desc: '@q-gif.desc', video: true,
     ext: 'gif', mime: 'image/gif', opts: ['trim', 'scale', 'fps'], defaults: { width: '480', fps: '12' },
     args: (o) => gifArgs(o),
   },
@@ -182,7 +182,7 @@ const SPLIT = {
 function gifArgs(o) {
   return [
     '-filter_complex',
-    `[0:v]fps=${o.fps},scale=${o.width ? o.width : `'min(480,iw)'`}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`,
+    `[0:V:0]fps=${o.fps},scale=${o.width ? o.width : `'min(480,iw)'`}:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4`,
     '-loop', '0',
   ];
 }
@@ -204,12 +204,12 @@ async function reencodeImage(blob, type, quality) {
 // --- 形式を指定（詳細） -----------------------------------------------------
 const FORMATS = [
   {
-    id: 'mp4', group: '@group.video', label: 'MP4', sub: 'H.264 / AAC', ext: 'mp4', mime: 'video/mp4',
+    id: 'mp4', group: '@group.video', video: true, label: 'MP4', sub: 'H.264 / AAC', ext: 'mp4', mime: 'video/mp4',
     opts: ['trim', 'scale', 'crf', 'abr', 'mute'],
     args: (o) => [...vf(o.width ? widthFilter(o) : [EVEN]), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
-    id: 'webm', group: '@group.video', label: 'WebM', sub: 'VP8 / Opus', ext: 'webm', mime: 'video/webm',
+    id: 'webm', group: '@group.video', video: true, label: 'WebM', sub: 'VP8 / Opus', ext: 'webm', mime: 'video/webm',
     opts: ['trim', 'scale', 'crf', 'abr', 'mute'],
     args: (o) => [
       ...vf(widthFilter(o)),
@@ -218,7 +218,7 @@ const FORMATS = [
     ],
   },
   {
-    id: 'gif', group: '@group.video', label: 'GIF', sub: '@gif.sub', ext: 'gif', mime: 'image/gif',
+    id: 'gif', group: '@group.video', video: true, label: 'GIF', sub: '@gif.sub', ext: 'gif', mime: 'image/gif',
     opts: ['trim', 'scale', 'fps'], args: (o) => gifArgs(o),
   },
   {
@@ -935,6 +935,13 @@ function checkCustomArgs(str) {
   return null;
 }
 
+// 映像を作るプリセットでは、映像は「本当の映像」の 1 本目（0:V:0。大文字 V は MP3 のジャケット画像などを除く）、
+// 音声は 1 本目を明示して選ぶ。自動選択だとジャケット画像を映像として変換しようとして失敗する
+function videoMaps(p, args) {
+  if (!p.video || args.includes('-map') || args.includes('-filter_complex')) return [];
+  return ['-map', '0:V:0', ...(args.includes('-an') ? [] : ['-map', '0:a:0?'])];
+}
+
 function buildCommand(p, o, inPath, outPath, info) {
   if (p.id === 'custom') {
     const err = checkCustomArgs(o.custom);
@@ -954,11 +961,13 @@ function buildCommand(p, o, inPath, outPath, info) {
   const dur = useTrim && o.end != null ? o.end - (o.start || 0) : null;
   if (dur != null && dur <= 0) throw new LocalizedError('err.endBeforeStart');
   const limit = dur != null ? ['-t', String(dur)] : [];
+  const args = p.args(o, info);
   return [
     '-hide_banner', '-y',
     ...pre, ...(p.inputTrim ? limit : []), ...LOCAL_ONLY, '-i', inPath,
     ...(p.inputTrim ? [] : limit),
-    ...p.args(o, info),
+    ...videoMaps(p, args),
+    ...args,
     // 撮影日時・位置情報・機種名などを書き出さない
     ...(p.opts.includes('meta') && o.stripMeta ? ['-map_metadata', '-1'] : []),
     // シングルスレッド版 core ではエンコーダのスレッド自動設定でクラッシュすることがあるため固定
@@ -1136,9 +1145,9 @@ async function probeInfo(ff, inPath) {
     text = logCapture.join('\n');
     logCapture = null;
   }
+  // 長さが書かれていないファイル（ブラウザで録画した WebM など）は null。長さが要るプリセットでだけエラーにする
   const m = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
-  if (!m) throw new LocalizedError('err.duration');
-  const duration = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+  const duration = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   // MP3 のジャケット画像など（attached pic）は映像として数えない
   const lines = text.split('\n');
   const hasVideo = lines.some((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
@@ -1221,12 +1230,17 @@ async function runJob(job, p, o) {
 
   try {
     const info = {};
-    if (p.needsDuration) {
+    if (p.needsDuration || p.video) {
       const probe = await probeInfo(ff, inPath);
-      const from = o.start || 0;
-      const to = o.end != null ? Math.min(o.end, probe.duration) : probe.duration;
-      if (to - from <= 0) throw new LocalizedError('err.startBeyond', { dur: probe.duration.toFixed(1) });
-      info.duration = to - from;
+      // 映像を作るプリセットに、映像のないファイル（音声だけ、ジャケット画像付きの MP3 など）が来たら案内する
+      if (p.video && !probe.hasVideo) throw new LocalizedError('err.noVideo');
+      if (p.needsDuration && probe.duration == null) throw new LocalizedError('err.duration');
+      if (probe.duration != null) {
+        const from = o.start || 0;
+        const to = o.end != null ? Math.min(o.end, probe.duration) : probe.duration;
+        if (to - from <= 0) throw new LocalizedError('err.startBeyond', { dur: probe.duration.toFixed(1) });
+        info.duration = to - from;
+      }
       info.hasVideo = probe.hasVideo;
       info.hasAudio = probe.hasAudio;
       info.sampleRate = probe.sampleRate;
