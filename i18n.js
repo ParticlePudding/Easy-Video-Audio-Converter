@@ -660,7 +660,8 @@ const NOTICES_URL = typeof document !== 'undefined' ? new URL('./THIRD_PARTY_NOT
 
 // 言語の切り替え（別の HTML へ移動）
 // - フッターの言語リンク（#langLink）を押したら、選んだ言語を保存してから移動する
-// - 前に選んだ言語がこのページと違えば、そのページへ移る（ブックマークや検索から来たとき）
+// - 日本語版のトップページ（/ と /index.html）を開いたときだけ、前に選んだ言語の版へ移る。
+//   /en/ や trim.html など言語が決まっている URL を直接開いたとき（共有されたリンクなど）はそのまま表示する
 // - まだ選んでいなくて、ブラウザの言語がこのページと違えば、もう一方の版を案内する
 // 日本語版はルート、英語版は en/ にあり、ファイル名は同じ
 function alternateUrl() {
@@ -674,7 +675,8 @@ export function initLanguage(store) {
   const altHref = alternateUrl();
   document.getElementById('langLink')?.addEventListener('click', () => store.set('lang', other));
   const saved = store.get('lang', null);
-  if (LANGS.includes(saved) && saved !== current) { location.replace(altHref); return; }
+  const atTop = current === 'ja' && /\/(index\.html)?$/.test(location.pathname);
+  if (atTop && LANGS.includes(saved) && saved !== current) { location.replace(altHref); return; }
   if (saved || store.get('langSuggestClosed', false) || detectLang() === current) return;
   const box = document.createElement('div');
   box.className = 'lang-suggest';
