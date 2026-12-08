@@ -663,11 +663,8 @@ function readColors() {
   const v = (n) => cs.getPropertyValue(n).trim();
   colors = { bg: v('--bg'), ink: v('--ink'), muted: v('--muted'), line: v('--line'), accent: v('--accent'), panel: v('--panel') };
 }
-{
-  const mq = matchMedia('(prefers-color-scheme: dark)');
-  const onChange = () => { readColors(); draw(); };
-  if (mq.addEventListener) mq.addEventListener('change', onChange); else mq.addListener?.(onChange);   // 古い Safari 用
-}
+// テーマ（ライト／ダーク）が変わったら、波形を新しい色で描き直す（theme.js が送る）
+document.addEventListener('themechange', () => { readColors(); draw(); });
 
 let drawPending = false;
 function draw() {

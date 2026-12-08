@@ -13,6 +13,7 @@ const DICT = {
     'app.tagline': '動画・音声・画像の形式を無料で変換。ファイルはパソコンの外に送信されません',
     'lang.switch': 'English',
     'lang.switchTitle': 'Switch to English',
+    'theme.toggle': 'ライト／ダークを切り替え',
     'lang.suggest': '日本語版もあります。',
     'lang.suggestLink': '日本語で表示',
     'lang.suggestClose': '閉じる',
@@ -322,6 +323,7 @@ const DICT = {
     'app.tagline': 'Convert video, audio and image formats for free. Your files never leave your computer.',
     'lang.switch': '日本語',
     'lang.switchTitle': '日本語に切り替え',
+    'theme.toggle': 'Switch between light and dark',
     'lang.suggest': 'This tool is also available in English.',
     'lang.suggestLink': 'Open the English version',
     'lang.suggestClose': 'Close',
@@ -657,16 +659,22 @@ export function applyStatic(root = document) {
 const NOTICES_URL = typeof document !== 'undefined' ? new URL('./THIRD_PARTY_NOTICES.txt', import.meta.url).href : 'THIRD_PARTY_NOTICES.txt';
 
 // 言語の切り替え（別の HTML へ移動）
-// - 言語リンク（#langBtn）を押したら、選んだ言語を保存してから移動する
+// - フッターの言語リンク（#langLink）を押したら、選んだ言語を保存してから移動する
 // - 前に選んだ言語がこのページと違えば、そのページへ移る（ブックマークや検索から来たとき）
 // - まだ選んでいなくて、ブラウザの言語がこのページと違えば、もう一方の版を案内する
+// 日本語版はルート、英語版は en/ にあり、ファイル名は同じ
+function alternateUrl() {
+  const name = location.pathname.split('/').pop();
+  const file = name === 'index.html' ? '' : name;
+  return new URL((current === 'ja' ? 'en/' : '../') + file, location.href).href;
+}
+
 export function initLanguage(store) {
-  const link = document.getElementById('langBtn');
-  if (!link) return;
   const other = current === 'ja' ? 'en' : 'ja';
-  link.addEventListener('click', () => store.set('lang', other));
+  const altHref = alternateUrl();
+  document.getElementById('langLink')?.addEventListener('click', () => store.set('lang', other));
   const saved = store.get('lang', null);
-  if (LANGS.includes(saved) && saved !== current) { location.replace(link.href); return; }
+  if (LANGS.includes(saved) && saved !== current) { location.replace(altHref); return; }
   if (saved || store.get('langSuggestClosed', false) || detectLang() === current) return;
   const box = document.createElement('div');
   box.className = 'lang-suggest';
@@ -675,7 +683,7 @@ export function initLanguage(store) {
   const text = document.createElement('span');
   text.textContent = tIn(other, 'lang.suggest');
   const go = document.createElement('a');
-  go.href = link.href;
+  go.href = altHref;
   go.hreflang = other;
   go.textContent = tIn(other, 'lang.suggestLink');
   go.addEventListener('click', () => store.set('lang', other));

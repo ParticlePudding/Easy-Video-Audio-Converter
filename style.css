@@ -38,10 +38,11 @@
   --err: var(--md-error);
   --radius: 16px;
   --mono: ui-monospace, "SFMono-Regular", "Roboto Mono", Menlo, Consolas, monospace;
-  color-scheme: light dark;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+/* ダーク：theme.js が <html data-theme="dark"> を付ける（端末の設定、またはテーマ切り替えボタン） */
+:root[data-theme="dark"] {
+  color-scheme: dark;
     --md-primary: #c6bfff;
     --md-on-primary: #2b1f87;
     --md-primary-container: #4234b8;
@@ -64,7 +65,6 @@
     --md-success: #9cd67d;
     --md-on-success: #0c3900;
     --md-warning: #f0c048;
-  }
 }
 * { box-sizing: border-box; }
 body {
@@ -492,7 +492,7 @@ button.primary.small { min-width: 0; padding: 6px 14px; font-size: .85rem; }
 .mem-banner[hidden], .file-warn[hidden] { display: none; }
 body.trim-page .mem-banner { max-width: 1400px; width: calc(100% - 40px); flex: none; margin-bottom: 4px; }
 .job-warn, .file-warn { margin: 0; font-size: .78rem; color: #b07800; }
-@media (prefers-color-scheme: dark) { .job-warn, .file-warn { color: #e8b84a; } }
+:root[data-theme="dark"] .job-warn, :root[data-theme="dark"] .file-warn { color: #e8b84a; }
 .file-warn { white-space: normal; }
 
 .trim-file .file-warn { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
@@ -703,7 +703,7 @@ input[type="checkbox"] { width: 18px; height: 18px; }
 .mem-banner[hidden] { display: none; }
 .mem-banner::before { margin-top: .15em; }
 .job-warn, .file-warn { color: var(--md-warning); }
-@media (prefers-color-scheme: dark) { .job-warn, .file-warn { color: var(--md-warning); } }
+:root[data-theme="dark"] .job-warn, :root[data-theme="dark"] .file-warn { color: var(--md-warning); }
 
 /* ログのポップアップ：menu 風 */
 .log-pop summary {
@@ -822,3 +822,16 @@ body.trim-page .lang-suggest { max-width: 1400px; width: calc(100% - 40px); flex
 .lang-suggest a { color: inherit; font-weight: 500; }
 .lang-suggest button { margin-left: auto; min-height: 32px; width: 32px; padding: 0; border: none; background: transparent; color: inherit; }
 .lang-suggest button:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+
+/* テーマ切り替えボタン：ライトでは月、ダークでは太陽のアイコン */
+:root[data-theme="dark"] #themeBtn { --icon: url("vendor/lucide/sun.svg"); }
+[data-icon="sun"] { --icon: url("vendor/lucide/sun.svg"); }
+[data-icon="moon"] { --icon: url("vendor/lucide/moon.svg"); }
+button.theme-btn { width: 32px; min-height: 32px; }
+@media (pointer: coarse) { button.theme-btn { width: 40px; min-height: 40px; } }
+
+/* 言語の切り替え（フッターの小さなリンク） */
+.lang-foot { margin-top: 8px; }
+.lang-link { display: inline-flex; align-items: center; gap: 4px; color: var(--md-on-surface-variant); font-size: .82rem; }
+.lang-link::before { --icon-size: 1.05em; }
+@media (max-width: 899px) { .trim-foot { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; } }

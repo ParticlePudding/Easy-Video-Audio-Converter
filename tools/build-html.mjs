@@ -70,9 +70,9 @@ function build(src, file, lang) {
   h = h.replace(/(<([a-z][a-z0-9]*)\b[^>]*\sdata-i18n-html="([^"]+)"[^>]*>)[\s\S]*?(<\/\2>)/g,
     (m, open, tag, key, close) => open + tIn(lang, key, { notices: `${up}THIRD_PARTY_NOTICES.txt` }) + close);
 
-  // 言語の切り替えリンク
+  // 言語の切り替えリンク（フッター）
   const altHref = lang === 'ja' ? `en/${page.path}` : `../${page.path}`;
-  h = h.replace(/<a id="langBtn"[^>]*>/, (tag) => {
+  h = h.replace(/<a id="langLink"[^>]*>/g, (tag) => {
     tag = setAttr(tag, 'href', altHref);
     tag = setAttr(tag, 'hreflang', other);
     return setAttr(tag, 'lang', other);

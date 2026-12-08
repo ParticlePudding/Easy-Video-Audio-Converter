@@ -14,6 +14,7 @@
   <link rel="alternate" hreflang="x-default" href="https://particlepudding.github.io/Easy-Video-Audio-Converter/trim.html">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%235b4bd6'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
   <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
 </head>
 <body class="trim-page">
   <header class="top trim-top">
@@ -26,7 +27,7 @@
     </div>
     <div class="top-right">
       <a class="navlink" href="index.html" data-icon="arrow-left" data-i18n="nav.toConvert">変換ツール</a>
-      <a id="langBtn" class="navlink lang" data-icon="languages" href="en/trim.html" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a>
+      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="ライト／ダークを切り替え"></button>
       <details class="log-pop">
         <summary data-icon="terminal" data-i18n="log">ffmpeg ログ</summary>
         <pre id="log"></pre>
@@ -188,7 +189,7 @@
         </div>
       </div>
     </div>
-    <p class="trim-foot"><a href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a></p>
+    <p class="trim-foot"><a href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a><a id="langLink" class="lang-link" data-icon="languages" href="en/trim.html" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a></p>
   </main>
 
   <script type="module" src="trim.js"></script>
