@@ -652,7 +652,7 @@ function loadEngine() {
     });
     const ff = new FFmpeg();
     ff.on('log', ({ message }) => { logCapture?.push(message); appendLog(message); });
-    ff.on('progress', ({ progress }) => currentProgress?.(progress));
+    ff.on('progress', ({ progress, time }) => currentProgress?.(progress, time));
     await ff.load(urls);
     ffmpeg = ff;
     setEngine('ready', 'engine.ready', 1);
@@ -1256,7 +1256,14 @@ async function runJob(job, p, o) {
     const args = buildCommand(p, o, inPath, outPath, info);
     appendLog(`\n=== ${job.file.name} → ${outName}\n$ ffmpeg ${args.join(' ')}`);
 
-    currentProgress = (r) => {
+    // 進捗は「出力の何秒目まで書いたか ÷ 出力の予定の長さ」で出す。
+    // ffmpeg.wasm の progress は入力全体の長さが基準なので、範囲指定や速度変更があると途中で止まって見える。
+    // 予定の長さが分からないとき（長さを調べないプリセットで終了位置もない）は progress をそのまま使う
+    const rangeLen = info.duration ?? (p.opts.includes('trim') && o.end != null ? o.end - (o.start || 0) : null);
+    const speed = p.opts.includes('adjust') ? Number(o.speed) || 1 : 1;
+    const outLen = rangeLen > 0 ? rangeLen / speed : null;
+    currentProgress = (progress, time) => {
+      const r = outLen && time > 0 ? Math.min(1, time / 1e6 / outLen) : progress;
       if (Number.isFinite(r) && r >= 0 && r <= 1) {
         const sec = (performance.now() - t0) / 1000;
         setJob(job, 'running', 'job.progress', { pct: Math.round(r * 100), sec: sec.toFixed(0) }, r);
