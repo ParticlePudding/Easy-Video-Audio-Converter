@@ -8,7 +8,6 @@ THIRD-PARTY NOTICES / 第三者ソフトウェアのライセンス表記
 1. ffmpeg.wasm（JavaScript ラッパー）
 ---------------------------------------------------------------------
   vendor/ffmpeg/   @ffmpeg/ffmpeg 0.12.15   MIT License
-  vendor/util/     @ffmpeg/util   0.12.2    MIT License
   vendor/ffmpeg/worker.bundle.js は vendor/ffmpeg/ の worker.js・const.js・errors.js を
   tools/build-worker.mjs で 1 ファイルに連結し、通信 API を無効化するコードを先頭に追加したものです。
 
@@ -95,7 +94,8 @@ THIRD-PARTY NOTICES / 第三者ソフトウェアのライセンス表記
 ---------------------------------------------------------------------
 4. このサイト本体
 ---------------------------------------------------------------------
-  index.html, app.js, style.css, tools/   MIT License（LICENSE を参照）
+  リポジトリ内の自作ファイルすべて（HTML・JS・CSS、en/ の英語版、tools/、tests/ など。
+  vendor/ と licenses/ を除く）   MIT License（LICENSE を参照）
 
 ---------------------------------------------------------------------
 5. 特許について / Patents

@@ -88,7 +88,7 @@ ffmpeg の読み込み処理（`engine.js`）と CSP は変換ページと共通
 
 ### マイプリセット
 
-- 「形式を指定」やカスタム引数で作った設定に名前を付けて保存できます（ブラウザの localStorage に保存）。
+- 「よく使う」「形式を指定」「カスタム」で作った設定に名前を付けて保存できます（ブラウザの localStorage に保存）。
 - **エクスポート**で JSON ファイルに書き出し、別のブラウザや PC で**インポート**できます。
   同じ名前のプリセットは上書きされます。
 - 最後に使った設定・タブはリロード後も復元されます。
@@ -105,8 +105,20 @@ ffmpeg の読み込み処理（`engine.js`）と CSP は変換ページと共通
 }
 ```
 
-`preset` には `mp4` `webm` `gif` `remux` `mp3` `m4a` `opus` `wav` `flac` `png` `jpg` `webp` `custom` などの ID を、
-`options` には `start` `end` `width` `crf` `fps` `abr` `mute` `target` `custom` `customExt` を指定できます。
+`preset` には、よく使うプリセットの ID（`q-mp4` `q-light` `q-size` `q-sns` `q-adjust` `q-split` `q-mp3` `q-gif` `q-still` `q-webp`）か、
+形式の ID（`mp4` `webm` `gif` `remux` `mp3` `m4a` `opus` `wav` `flac` `png` `jpg` `webp` `custom` など）を指定します。
+`options` に指定できるキーは次のとおりです。どれも値を検証し、不正な値は捨てます。
+
+| 用途 | キー |
+|---|---|
+| 範囲 | `start` `end` |
+| 映像 | `width` `longEdge` `vfps` `fps` `crf` `target` `imgQuality` |
+| 音声 | `abr` `mute` |
+| 調整 | `rotate` `speed` `volume` |
+| 分割 | `splitBy` `splitTime` `splitCount` `splitExact` |
+| その他 | `stripMeta`（撮影情報の削除）、`custom` `customExt`（カスタム引数） |
+
+「高速変換（WebCodecs）を使う」はプリセットではなくブラウザごとの設定なので、マイプリセットには含めません。
 
 ## GitHub Pages で公開する
 
@@ -250,13 +262,26 @@ ffmpeg-core（Emscripten）の `tcp://` などのソケットは WebSocket で�
 ## 同梱ライブラリの更新
 
 ```sh
-npm i @ffmpeg/ffmpeg @ffmpeg/util @ffmpeg/core
+# ffmpeg.wasm（@ffmpeg/util は使っていない。読み込み処理は engine.js に自前で実装）
+npm i @ffmpeg/ffmpeg @ffmpeg/core
 cp node_modules/@ffmpeg/ffmpeg/dist/esm/*.js vendor/ffmpeg/
-cp node_modules/@ffmpeg/util/dist/esm/*.js   vendor/util/
 cp node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.* vendor/core/
-# app.js の WASM_SIZE_HINT を新しい ffmpeg-core.wasm のサイズ（バイト）に合わせる
+# engine.js の WASM_SIZE_HINT を新しい ffmpeg-core.wasm のサイズ（バイト）に合わせる
 node tools/build-worker.mjs   # Worker を 1 ファイルにまとめ直す
+# ffmpeg-core の版を上げたときだけ：tools/fetch-sources.sh の版と固定コミットを書き換えて実行し、
+# できた tar.gz（GPL の対応ソース）を GitHub の Releases に添付する
+bash tools/fetch-sources.sh
+
+# Mediabunny（WebCodecs による高速変換）
+npm i mediabunny
+cp node_modules/mediabunny/dist/bundles/mediabunny.min.mjs vendor/mediabunny/
+
+# Lucide（アイコン）：使っている SVG だけを上書きする
+npm i lucide-static
+for f in vendor/lucide/*.svg; do cp "node_modules/lucide-static/icons/$(basename "$f")" vendor/lucide/; done
 ```
+
+更新したら `THIRD_PARTY_NOTICES.txt` の版を書き換え、`python3 tests/e2e.py` を実行してください。
 
 アイコンは [Lucide](https://lucide.dev/)（ISC）の SVG を `vendor/lucide/` に同梱し、CSS の `mask` で文字色に塗っています。
 アイコンを足すときは `lucide-static` の `icons/<名前>.svg` を `vendor/lucide/` にコピーし、`style.css` 末尾の
