@@ -98,11 +98,13 @@
             </label>
             <label class="check" id="muteField"><input type="checkbox" id="mute"> <span data-i18n="opt.mute">Remove audio</span></label>
           </div>
-          <div class="trim-export-actions">
-            <button type="button" id="exportBtn" class="primary" data-icon="download" data-i18n="trim.export">Export</button>
-            <button type="button" id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">Cancel</button>
+          <div class="trim-export-foot">
+            <div class="trim-export-actions">
+              <button type="button" id="exportBtn" class="primary" data-icon="download" data-i18n="trim.export">Export</button>
+              <button type="button" id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">Cancel</button>
+            </div>
+            <div id="exportStatus" class="trim-status" aria-live="polite"></div>
           </div>
-          <div id="exportStatus" class="trim-status" aria-live="polite"></div>
         </div>
       </aside>
 

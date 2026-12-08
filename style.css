@@ -835,3 +835,23 @@ button.theme-btn { width: 32px; min-height: 32px; }
 .lang-link { display: inline-flex; align-items: center; gap: 4px; color: var(--md-on-surface-variant); font-size: .82rem; }
 .lang-link::before { --icon-size: 1.05em; }
 @media (max-width: 899px) { .trim-foot { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; } }
+
+/* PC のトリミング：ヘッダーを 1 段に保つ（説明文は 1 行で切る）。
+   幅が足りずにボタン類が 2 段目に回ると、右の欄が縮んで「書き出す」が隠れていた */
+@media (min-width: 900px) {
+  .trim-top { flex-wrap: nowrap; }
+  .trim-top .brand { flex: 1 1 auto; min-width: 0; }
+  .trim-top .brand > div { min-width: 0; }
+  .trim-top h1 { white-space: nowrap; }
+  .trim-top .tagline { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trim-top .top-right { flex: none; flex-wrap: nowrap; }
+  /* 書き出しボタンと結果は、右の欄の下端に固定する（設定が長くても必ず見える） */
+  .trim-export-foot {
+    position: sticky; bottom: -10px; z-index: 1; margin: 0 -12px -10px; padding: 8px 12px 10px;
+    display: flex; flex-direction: column; gap: 6px; background: var(--md-surface-container-low);
+    border-top: 1px solid var(--md-outline-variant);
+  }
+}
+@media (min-width: 900px) and (max-width: 1099px) {
+  .trim-top .tagline { display: none; }
+}
