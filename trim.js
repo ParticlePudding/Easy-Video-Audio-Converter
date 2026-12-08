@@ -1058,7 +1058,8 @@ function refreshLanguage() {
   updatePlayButtons();
   updateExportUI();
 }
-initLanguage(store);
+// 英語版へ移る途中（lang-redirect.js）なら、ここで起動処理を止める（エンジンの読み込みなどを始めない）
+if (initLanguage(store)) await new Promise(() => {});
 setupSnap();
 refreshLanguage();
 setEngine('idle', 'trim.engineIdle', 0);

@@ -423,9 +423,15 @@ async def main():
         ok('英語版：lang・タイトル・見出しが英語', head[0] == 'en' and 'Converter' in head[1] and head[2] == 'Easy Video & Audio Converter', head)
         css = await page.evaluate("getComputedStyle(document.querySelector('.panel')).borderRadius")
         ok('英語版：CSS（../style.css）が読める', css == '24px', css)
+        reqs = []
+        on_req = lambda r: reqs.append(r.url.replace(URL, '/'))
+        page.on('request', on_req)
         await page.goto(URL + 'index.html')
         await page.wait_for_function("location.pathname.endsWith('/en/') && document.readyState === 'complete'")
+        page.remove_listener('request', on_req)
         ok('英語を選んだ後にルートを開くと英語版へ移る', page.url.endswith('/en/'), page.url)
+        before = reqs[:reqs.index('/en/')] if '/en/' in reqs else reqs
+        ok('移る前の日本語版では JS（app.js）を読み込まない（描画前に移る）', not any(r.endswith('/app.js') for r in before), before)
         await page.click('#langLink')
         await page.wait_for_function("!location.pathname.includes('/en/') && document.readyState === 'complete'")
         ok('英語版から日本語版へ戻れる（選択も日本語に）', await page.evaluate("document.documentElement.lang") == 'ja', page.url)

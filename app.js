@@ -1466,7 +1466,8 @@ const LAZY_ENGINE = IS_TOUCH || navigator.connection?.saveData === true;
 if (IS_TOUCH) document.querySelector('.drop-main').dataset.i18n = 'drop.mainTouch';
 
 // 言語：ページ（日本語版／英語版）ごとに固定。前に選んだ言語と違えばそちらへ移る
-initLanguage(store);
+// 英語版へ移る途中（lang-redirect.js）なら、ここで起動処理を止める（エンジンの読み込みなどを始めない）
+if (initLanguage(store)) await new Promise(() => {});
 applyStatic();
 
 myPresets = sanitizePresets(store.get('mypresets', []));

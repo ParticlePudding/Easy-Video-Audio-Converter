@@ -855,3 +855,6 @@ button.theme-btn { width: 32px; min-height: 32px; }
 @media (min-width: 900px) and (max-width: 1099px) {
   .trim-top .tagline { display: none; }
 }
+
+/* 英語版へ移る途中（lang-redirect.js）は何も見せない */
+html[data-redirecting] body { visibility: hidden; }
