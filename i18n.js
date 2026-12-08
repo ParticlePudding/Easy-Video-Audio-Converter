@@ -631,6 +631,9 @@ export function detectLang() {
 
 export function getLang() { return current; }
 
+// 辞書の検査用（tools/build-html.mjs）：言語ごとのキーの一覧
+export function dictKeys(lang) { return Object.keys(DICT[lang] || {}); }
+
 // 指定した言語の文言（HTML の生成と、もう一方の言語での案内に使う）
 export function tIn(lang, key, vars = {}) {
   const s = DICT[lang]?.[key] ?? DICT.ja[key] ?? key;

@@ -7,7 +7,23 @@
 // 画面の HTML を直すときは、ルートの index.html / trim.html だけを編集し、このスクリプトを実行する。
 // en/ の下のファイルは直接編集しない（次の生成で上書きされる）。
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { tIn } from '../i18n.js';
+import { tIn, dictKeys, LANGS } from '../i18n.js';
+
+// 生成の前提が崩れていたら止める（英語版に日本語やキー名がそのまま出るのを防ぐ）
+const problems = [];
+const KEYS = Object.fromEntries(LANGS.map((l) => [l, new Set(dictKeys(l))]));
+for (const l of LANGS) {
+  for (const o of LANGS) {
+    if (l === o) continue;
+    const missing = [...KEYS[l]].filter((k) => !KEYS[o].has(k));
+    if (missing.length) problems.push(`i18n.js: ${o} の辞書に無いキー（${l} にはある）: ${missing.join(', ')}`);
+  }
+}
+// 辞書から文言を取る。キーが無ければ問題として記録する（tIn は黙って日本語やキー名を返すため）
+function tr(lang, key, vars, where) {
+  if (!KEYS[lang].has(key)) problems.push(`${where}: 辞書に無いキー "${key}"（${lang}）`);
+  return tIn(lang, key, vars);
+}
 
 const ROOT = new URL('../', import.meta.url);
 const SITE = 'https://particlepudding.github.io/Easy-Video-Audio-Converter/';
@@ -41,6 +57,14 @@ function build(src, file, lang) {
   const up = lang === 'ja' ? '' : '../';
   const url = (l) => SITE + DIRS[l] + page.path;
   let h = src;
+  // 置き換えるべき数（ソースの属性の数）と、実際に置き換えた数を比べる。
+  // 要素の中にタグを入れた、属性に > を含めた、などで置き換えられないと数が合わなくなる
+  const want = {
+    text: (src.match(/\sdata-i18n="/g) || []).length,
+    html: (src.match(/\sdata-i18n-html="/g) || []).length,
+    attr: (src.match(/\sdata-i18n-(?:title|placeholder)="/g) || []).length,
+  };
+  const done = { text: 0, html: 0, attr: 0 };
 
   h = h.replace(/<html lang="[^"]*">/, `<html lang="${lang}">`);
   h = h.replace(/<title>[^<]*<\/title>/, `<title>${esc(page.title(lang))}</title>`);
@@ -58,17 +82,25 @@ function build(src, file, lang) {
   h = h.replace(/<[a-z][a-z0-9]*\b[^>]*\sdata-i18n-(?:title|placeholder)="[^"]+"[^>]*>/g, (tag) => {
     const title = tag.match(/\sdata-i18n-title="([^"]+)"/);
     const ph = tag.match(/\sdata-i18n-placeholder="([^"]+)"/);
-    if (title) tag = setAttr(tag, 'title', tIn(lang, title[1]));
-    if (ph) tag = setAttr(tag, 'placeholder', tIn(lang, ph[1]));
+    if (title) { tag = setAttr(tag, 'title', tr(lang, title[1], {}, file)); done.attr++; }
+    if (ph) { tag = setAttr(tag, 'placeholder', tr(lang, ph[1], {}, file)); done.attr++; }
     return tag;
   });
 
   // 文字（data-i18n の要素は中に子要素を持たない）
   h = h.replace(/(<([a-z][a-z0-9]*)\b[^>]*\sdata-i18n="([^"]+)"[^>]*>)[^<]*(<\/\2>)/g,
-    (m, open, tag, key, close) => open + esc(tIn(lang, key)) + close);
+    (m, open, tag, key, close) => { done.text++; return open + esc(tr(lang, key, {}, file)) + close; });
   // HTML 入りの固定文言（辞書の中の文言だけ。利用者の入力は入らない）
   h = h.replace(/(<([a-z][a-z0-9]*)\b[^>]*\sdata-i18n-html="([^"]+)"[^>]*>)[\s\S]*?(<\/\2>)/g,
-    (m, open, tag, key, close) => open + tIn(lang, key, { notices: `${up}THIRD_PARTY_NOTICES.txt` }) + close);
+    (m, open, tag, key, close) => {
+      done.html++;
+      const html = tr(lang, key, { notices: `${up}THIRD_PARTY_NOTICES.txt` }, file);
+      // 中身は辞書の固定文言だけ。使ってよいタグは a・code・br・b・strong に限る
+      for (const t of html.match(/<\/?([a-z0-9]+)/gi) || []) {
+        if (!/^<\/?(a|code|br|b|strong)$/i.test(t)) problems.push(`${file}: "${key}" に使えないタグ ${t}>`);
+      }
+      return open + html + close;
+    });
 
   // 言語の切り替えリンク（フッター）
   const altHref = lang === 'ja' ? `en/${page.path}` : `../${page.path}`;
@@ -82,16 +114,28 @@ function build(src, file, lang) {
   if (up) {
     h = h.replace(/(\s(?:href|src)=")(?!https?:|data:|#|\.\.\/|index\.html|trim\.html|en\/)([^"]+")/g, `$1${up}$2`);
   }
+  for (const k of Object.keys(want)) {
+    if (want[k] !== done[k]) {
+      problems.push(`${file}（${lang}）: data-i18n${k === 'text' ? '' : k === 'html' ? '-html' : '-title / -placeholder'} が ${want[k]} 個あるのに ${done[k]} 個しか置き換えられません。要素の中にタグを入れていないか確認してください`);
+    }
+  }
   return h;
 }
 
 const check = process.argv.includes('--check');
-let stale = [];
+const outputs = [];
 for (const file of Object.keys(PAGES)) {
   const src = readFileSync(new URL(file, ROOT), 'utf8');
-  for (const lang of Object.keys(DIRS)) {
+  for (const lang of Object.keys(DIRS)) outputs.push({ file, lang, html: build(src, file, lang) });
+}
+if (problems.length) {
+  console.error('HTML を生成できません:\n- ' + [...new Set(problems)].join('\n- '));
+  process.exit(1);
+}
+let stale = [];
+for (const { file, lang, html } of outputs) {
+  {
     const out = new URL(DIRS[lang] + file, ROOT);
-    const html = build(src, file, lang);
     const cur = existsSync(out) ? readFileSync(out, 'utf8') : null;
     if (cur === html) continue;
     if (check) { stale.push(DIRS[lang] + file); continue; }

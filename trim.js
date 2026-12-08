@@ -594,7 +594,7 @@ function tick() {
   el.posOut.textContent = fmtTime(playhead(), state.fps ? 3 : 2);
   if (state.fps) el.posFrame.textContent = String(shownFrame(playhead()));
   // プレビューの上にも現在位置を重ねる（スマホで再生行が画面外にあっても分かるように）
-  el.stagePos.textContent = state.fps ? `${el.posOut.textContent} ・ f${el.posFrame.textContent}` : el.posOut.textContent;
+  el.stagePos.textContent = state.fps ? `${el.posOut.textContent}${t('trim.sep')}f${el.posFrame.textContent}` : el.posOut.textContent;
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
