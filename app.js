@@ -51,7 +51,8 @@ const QUICK = [
     args: (o, info) => {
       const sec = info.duration;
       const totalK = (o.target * 8 * 1024 * 1024 * 0.92) / sec / 1000;   // 8% はコンテナ等の余裕
-      const aK = o.mute ? 0 : totalK < 300 ? 48 : 96;
+      const noAudio = o.mute || info.hasAudio === false;   // 音声のない動画では音声の分を引かない
+      const aK = noAudio ? 0 : totalK < 300 ? 48 : 96;
       const vK = Math.min(8000, Math.floor(totalK - aK));
       if (vK < 40) throw new LocalizedError('err.tooLong', { target: o.target, sec: Math.ceil(sec) });
       // 解像度「自動」はビットレートに見合う大きさにする
@@ -59,7 +60,7 @@ const QUICK = [
       return [
         '-vf', videoFilters({ ...o, longEdge }).join(','),
         '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${vK}k`, '-maxrate', `${vK}k`, '-bufsize', `${vK * 2}k`,
-        '-pix_fmt', 'yuv420p', ...(o.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', `${aK}k`]), '-movflags', '+faststart',
+        '-pix_fmt', 'yuv420p', ...(noAudio ? ['-an'] : ['-c:a', 'aac', '-b:a', `${aK}k`]), '-movflags', '+faststart',
       ];
     },
   },

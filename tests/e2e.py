@@ -268,6 +268,10 @@ async def main():
         info = probe(out) if out else None
         v = streams(info, 'video')[0] if info else {}
         ok('サイズ指定圧縮：解像度「元のまま」・音声削除', out and (v.get('width'), v.get('height')) == (640, 360) and not streams(info, 'audio'), (v.get('width'), st))
+        # 音声のない動画では、目標サイズから音声の分を引かない（6 秒・1MB → 映像 1286 kbps）
+        out, st = await convert(page, media['noaudio'], 'q-size', {'#optLongEdge': '', '#optMute': False, '#optTarget': '1', '#optStart': '', '#optEnd': ''})
+        cmd = await page.evaluate("document.getElementById('log').textContent.split('\\n').filter(l => l.startsWith('$ ffmpeg')).pop()")
+        ok('サイズ指定：音声のない動画は音声の分を引かず、-an で書き出す', out is not None and '-b:v 1286k' in cmd and ' -an ' in cmd and not streams(probe(out), 'audio'), cmd[-160:])
         out, st = await convert(page, media['odd'], 'q-mp3', {'#optAbr': '128k', '#optEnd': ''})
         br = int(probe(out)['format']['bit_rate']) if out else 0
         ok('音声を取り出す：128k', out and abs(br - 128000) < 10000, br)
