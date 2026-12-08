@@ -234,6 +234,24 @@ const DICT = {
     'trim.busy': '書き出し中は別のファイルを開けません。終わるまで待つか、中止してください',
     'trim.description': '動画・音声を波形を見ながら切り出し。ファイルはアップロードされず、ブラウザの中だけで処理します。',
     'trim.sep': ' ・ ',
+    'trim.a11y.startSec': '開始（秒）',
+    'trim.a11y.startFrame': '開始（フレーム）',
+    'trim.a11y.endSec': '終了（秒）',
+    'trim.a11y.endFrame': '終了（フレーム）',
+    'trim.a11y.lenSec': '長さ（秒）',
+    'trim.a11y.lenFrame': '長さ（フレーム数）',
+    'trim.a11y.startBackSec': '開始を 0.1 秒戻す',
+    'trim.a11y.startFwdSec': '開始を 0.1 秒進める',
+    'trim.a11y.startBackFrame': '開始を 1 フレーム戻す',
+    'trim.a11y.startFwdFrame': '開始を 1 フレーム進める',
+    'trim.a11y.endBackSec': '終了を 0.1 秒戻す',
+    'trim.a11y.endFwdSec': '終了を 0.1 秒進める',
+    'trim.a11y.endBackFrame': '終了を 1 フレーム戻す',
+    'trim.a11y.endFwdFrame': '終了を 1 フレーム進める',
+    'trim.a11y.lenBackSec': '長さを 0.1 秒短くする',
+    'trim.a11y.lenFwdSec': '長さを 0.1 秒長くする',
+    'trim.a11y.lenBackFrame': '長さを 1 フレーム短くする',
+    'trim.a11y.lenFwdFrame': '長さを 1 フレーム長くする',
     'trim.actualFramesParen': '（{n} フレーム）',
 
     // トリミング
@@ -533,6 +551,24 @@ const DICT = {
     'trim.busy': 'You cannot open another file while exporting. Wait for it to finish or cancel.',
     'trim.description': 'Cut video and audio while looking at the waveform. Files are never uploaded — everything runs in your browser.',
     'trim.sep': ' · ',
+    'trim.a11y.startSec': 'Start (seconds)',
+    'trim.a11y.startFrame': 'Start (frame)',
+    'trim.a11y.endSec': 'End (seconds)',
+    'trim.a11y.endFrame': 'End (frame)',
+    'trim.a11y.lenSec': 'Length (seconds)',
+    'trim.a11y.lenFrame': 'Length (frames)',
+    'trim.a11y.startBackSec': 'Move start back 0.1 s',
+    'trim.a11y.startFwdSec': 'Move start forward 0.1 s',
+    'trim.a11y.startBackFrame': 'Move start back 1 frame',
+    'trim.a11y.startFwdFrame': 'Move start forward 1 frame',
+    'trim.a11y.endBackSec': 'Move end back 0.1 s',
+    'trim.a11y.endFwdSec': 'Move end forward 0.1 s',
+    'trim.a11y.endBackFrame': 'Move end back 1 frame',
+    'trim.a11y.endFwdFrame': 'Move end forward 1 frame',
+    'trim.a11y.lenBackSec': 'Shorten by 0.1 s',
+    'trim.a11y.lenFwdSec': 'Lengthen by 0.1 s',
+    'trim.a11y.lenBackFrame': 'Shorten by 1 frame',
+    'trim.a11y.lenFwdFrame': 'Lengthen by 1 frame',
     'trim.actualFramesParen': ' ({n} frames)',
 
     'nav.toTrim': 'Trim',
@@ -652,12 +688,13 @@ export class LocalizedError extends Error {
   }
 }
 
-// 静的な HTML 要素（data-i18n / data-i18n-html / data-i18n-placeholder / data-i18n-title）を翻訳
+// 静的な HTML 要素（data-i18n / data-i18n-html / data-i18n-placeholder / data-i18n-title / data-i18n-aria-label）を翻訳
 export function applyStatic(root = document) {
   for (const e of root.querySelectorAll('[data-i18n]')) e.textContent = t(e.dataset.i18n);
   for (const e of root.querySelectorAll('[data-i18n-html]')) e.innerHTML = t(e.dataset.i18nHtml, { notices: NOTICES_URL });
   for (const e of root.querySelectorAll('[data-i18n-placeholder]')) e.placeholder = t(e.dataset.i18nPlaceholder);
   for (const e of root.querySelectorAll('[data-i18n-title]')) e.title = t(e.dataset.i18nTitle);
+  for (const e of root.querySelectorAll('[data-i18n-aria-label]')) e.setAttribute('aria-label', t(e.dataset.i18nAriaLabel));
 }
 
 // ライセンス表記へのリンク（日本語版・英語版のどちらのページからでも同じファイルを指す）

@@ -137,15 +137,15 @@
             <button type="button" id="setStart" class="ghost small" data-icon="arrow-right-to-line" data-i18n="trim.setStart">Set start here</button>
           </div>
           <div class="trim-edge-line">
-            <button type="button" class="ghost small" data-nudge="start" data-d="-0.1">−0.1</button>
-            <input type="number" id="startIn" step="0.1" min="0" inputmode="decimal">
-            <button type="button" class="ghost small" data-nudge="start" data-d="0.1">+0.1</button>
+            <button type="button" class="ghost small" data-nudge="start" data-d="-0.1" data-i18n-title="trim.a11y.startBackSec" data-i18n-aria-label="trim.a11y.startBackSec" title="Move start back 0.1 s" aria-label="Move start back 0.1 s">−0.1</button>
+            <input type="number" id="startIn" data-i18n-title="trim.a11y.startSec" step="0.1" min="0" inputmode="decimal" title="Start (seconds)">
+            <button type="button" class="ghost small" data-nudge="start" data-d="0.1" data-i18n-title="trim.a11y.startFwdSec" data-i18n-aria-label="trim.a11y.startFwdSec" title="Move start forward 0.1 s" aria-label="Move start forward 0.1 s">+0.1</button>
             <span class="unit" data-i18n="trim.sec">s</span>
           </div>
           <div class="trim-edge-line frame-group frame-only" hidden data-i18n-title="trim.frameHint" title="Frames are counted from 0. The end frame is exclusive (the range stops just before it), so length = end − start.">
-            <button type="button" class="ghost small" data-fnudge="start" data-d="-1">−1f</button>
-            <input type="number" id="startF" class="frame-in" step="1" min="0" inputmode="numeric">
-            <button type="button" class="ghost small" data-fnudge="start" data-d="1">+1f</button>
+            <button type="button" class="ghost small" data-fnudge="start" data-d="-1" data-i18n-title="trim.a11y.startBackFrame" data-i18n-aria-label="trim.a11y.startBackFrame" title="Move start back 1 frame" aria-label="Move start back 1 frame">−1f</button>
+            <input type="number" id="startF" data-i18n-title="trim.a11y.startFrame" class="frame-in" step="1" min="0" inputmode="numeric" title="Start (frame)">
+            <button type="button" class="ghost small" data-fnudge="start" data-d="1" data-i18n-title="trim.a11y.startFwdFrame" data-i18n-aria-label="trim.a11y.startFwdFrame" title="Move start forward 1 frame" aria-label="Move start forward 1 frame">+1f</button>
             <span class="unit" data-i18n="trim.frameUnit">f</span>
           </div>
         </div>
@@ -155,15 +155,15 @@
             <button type="button" id="setEnd" class="ghost small" data-icon="arrow-left-to-line" data-i18n="trim.setEnd">Set end here</button>
           </div>
           <div class="trim-edge-line">
-            <button type="button" class="ghost small" data-nudge="end" data-d="-0.1">−0.1</button>
-            <input type="number" id="endIn" step="0.1" min="0" inputmode="decimal">
-            <button type="button" class="ghost small" data-nudge="end" data-d="0.1">+0.1</button>
+            <button type="button" class="ghost small" data-nudge="end" data-d="-0.1" data-i18n-title="trim.a11y.endBackSec" data-i18n-aria-label="trim.a11y.endBackSec" title="Move end back 0.1 s" aria-label="Move end back 0.1 s">−0.1</button>
+            <input type="number" id="endIn" data-i18n-title="trim.a11y.endSec" step="0.1" min="0" inputmode="decimal" title="End (seconds)">
+            <button type="button" class="ghost small" data-nudge="end" data-d="0.1" data-i18n-title="trim.a11y.endFwdSec" data-i18n-aria-label="trim.a11y.endFwdSec" title="Move end forward 0.1 s" aria-label="Move end forward 0.1 s">+0.1</button>
             <span class="unit" data-i18n="trim.sec">s</span>
           </div>
           <div class="trim-edge-line frame-group frame-only" hidden data-i18n-title="trim.frameHint" title="Frames are counted from 0. The end frame is exclusive (the range stops just before it), so length = end − start.">
-            <button type="button" class="ghost small" data-fnudge="end" data-d="-1">−1f</button>
-            <input type="number" id="endF" class="frame-in" step="1" min="0" inputmode="numeric">
-            <button type="button" class="ghost small" data-fnudge="end" data-d="1">+1f</button>
+            <button type="button" class="ghost small" data-fnudge="end" data-d="-1" data-i18n-title="trim.a11y.endBackFrame" data-i18n-aria-label="trim.a11y.endBackFrame" title="Move end back 1 frame" aria-label="Move end back 1 frame">−1f</button>
+            <input type="number" id="endF" data-i18n-title="trim.a11y.endFrame" class="frame-in" step="1" min="0" inputmode="numeric" title="End (frame)">
+            <button type="button" class="ghost small" data-fnudge="end" data-d="1" data-i18n-title="trim.a11y.endFwdFrame" data-i18n-aria-label="trim.a11y.endFwdFrame" title="Move end forward 1 frame" aria-label="Move end forward 1 frame">+1f</button>
             <span class="unit" data-i18n="trim.frameUnit">f</span>
           </div>
         </div>
@@ -173,15 +173,15 @@
             <span class="hint" data-i18n="trim.lengthHint">Keeps the start and moves the end</span>
           </div>
           <div class="trim-edge-line">
-            <button type="button" class="ghost small" data-nudge="len" data-d="-0.1">−0.1</button>
-            <input type="number" id="lenIn" step="0.1" min="0.1" inputmode="decimal">
-            <button type="button" class="ghost small" data-nudge="len" data-d="0.1">+0.1</button>
+            <button type="button" class="ghost small" data-nudge="len" data-d="-0.1" data-i18n-title="trim.a11y.lenBackSec" data-i18n-aria-label="trim.a11y.lenBackSec" title="Shorten by 0.1 s" aria-label="Shorten by 0.1 s">−0.1</button>
+            <input type="number" id="lenIn" data-i18n-title="trim.a11y.lenSec" step="0.1" min="0.1" inputmode="decimal" title="Length (seconds)">
+            <button type="button" class="ghost small" data-nudge="len" data-d="0.1" data-i18n-title="trim.a11y.lenFwdSec" data-i18n-aria-label="trim.a11y.lenFwdSec" title="Lengthen by 0.1 s" aria-label="Lengthen by 0.1 s">+0.1</button>
             <span class="unit" data-i18n="trim.sec">s</span>
           </div>
           <div class="trim-edge-line frame-group frame-only" hidden data-i18n-title="trim.frameHint" title="Frames are counted from 0. The end frame is exclusive (the range stops just before it), so length = end − start.">
-            <button type="button" class="ghost small" data-fnudge="len" data-d="-1">−1f</button>
-            <input type="number" id="lenF" class="frame-in" step="1" min="1" inputmode="numeric">
-            <button type="button" class="ghost small" data-fnudge="len" data-d="1">+1f</button>
+            <button type="button" class="ghost small" data-fnudge="len" data-d="-1" data-i18n-title="trim.a11y.lenBackFrame" data-i18n-aria-label="trim.a11y.lenBackFrame" title="Shorten by 1 frame" aria-label="Shorten by 1 frame">−1f</button>
+            <input type="number" id="lenF" data-i18n-title="trim.a11y.lenFrame" class="frame-in" step="1" min="1" inputmode="numeric" title="Length (frames)">
+            <button type="button" class="ghost small" data-fnudge="len" data-d="1" data-i18n-title="trim.a11y.lenFwdFrame" data-i18n-aria-label="trim.a11y.lenFwdFrame" title="Lengthen by 1 frame" aria-label="Lengthen by 1 frame">+1f</button>
             <span class="unit" data-i18n="trim.frameUnit">f</span>
           </div>
         </div>

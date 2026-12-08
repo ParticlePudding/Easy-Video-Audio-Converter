@@ -173,7 +173,7 @@ node tools/build-html.mjs --check  # 生成し忘れがないか確認（自動�
 ```
 
 - 文言を足すときは `i18n.js` の日英両方にキーを足し、HTML の要素に `data-i18n="キー"`（文字）、`data-i18n-html`（リンクなどを含む固定文言）、
-  `data-i18n-title`、`data-i18n-placeholder` を付けます。`data-i18n` の要素の中には子要素を入れないでください（生成時に文字で置き換えます）。
+  `data-i18n-title`、`data-i18n-placeholder`、`data-i18n-aria-label`（読み上げ用の名前）を付けます。`data-i18n` の要素の中には子要素を入れないでください（生成時に文字で置き換えます）。
 - 生成時に次の誤りを見つけると、ファイルを書かずにエラーで止まります（`--check` と自動テストでも同じ）。
   - 日英どちらかの辞書にしか無いキーがある
   - HTML に辞書に無いキーを書いた

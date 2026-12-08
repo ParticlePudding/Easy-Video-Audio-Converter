@@ -450,6 +450,16 @@ async def main():
         await page.evaluate("localStorage.setItem('kantan-henkan.lang', JSON.stringify('ja'))")
 
         # --- ライト／ダークの切り替え ---------------------------------------------
+        # トリミングの数値入力と ± ボタンに、読み上げ用の名前（title）がある
+        await page.goto(URL + 'trim.html')
+        await page.wait_for_selector('#startIn', state='attached')
+        names_ok = all([
+            await page.get_by_role('spinbutton', name='開始（秒）', exact=True, include_hidden=True).count() == 1,
+            await page.get_by_role('spinbutton', name='長さ（フレーム数）', exact=True, include_hidden=True).count() == 1,
+            await page.get_by_role('button', name='終了を 0.1 秒戻す', exact=True, include_hidden=True).count() == 1,
+            await page.get_by_role('button', name='開始を 1 フレーム進める', exact=True, include_hidden=True).count() == 1,
+        ])
+        ok('トリミング：数値入力と ± ボタンに読み上げ用の名前がある', names_ok)
         ok('言語ボタンはヘッダーから外した', await page.evaluate("!document.getElementById('langBtn')"))
         ctx3 = await b.new_context(bypass_csp=True, locale='ja-JP', color_scheme='light')
         p3 = await ctx3.new_page()

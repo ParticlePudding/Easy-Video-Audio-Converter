@@ -62,7 +62,7 @@ function build(src, file, lang) {
   const want = {
     text: (src.match(/\sdata-i18n="/g) || []).length,
     html: (src.match(/\sdata-i18n-html="/g) || []).length,
-    attr: (src.match(/\sdata-i18n-(?:title|placeholder)="/g) || []).length,
+    attr: (src.match(/\sdata-i18n-(?:title|placeholder|aria-label)="/g) || []).length,
   };
   const done = { text: 0, html: 0, attr: 0 };
 
@@ -79,11 +79,13 @@ function build(src, file, lang) {
   <link rel="alternate" hreflang="x-default" href="${url('ja')}">`);
 
   // 属性（title / placeholder）
-  h = h.replace(/<[a-z][a-z0-9]*\b[^>]*\sdata-i18n-(?:title|placeholder)="[^"]+"[^>]*>/g, (tag) => {
+  h = h.replace(/<[a-z][a-z0-9]*\b[^>]*\sdata-i18n-(?:title|placeholder|aria-label)="[^"]+"[^>]*>/g, (tag) => {
     const title = tag.match(/\sdata-i18n-title="([^"]+)"/);
     const ph = tag.match(/\sdata-i18n-placeholder="([^"]+)"/);
+    const al = tag.match(/\sdata-i18n-aria-label="([^"]+)"/);
     if (title) { tag = setAttr(tag, 'title', tr(lang, title[1], {}, file)); done.attr++; }
     if (ph) { tag = setAttr(tag, 'placeholder', tr(lang, ph[1], {}, file)); done.attr++; }
+    if (al) { tag = setAttr(tag, 'aria-label', tr(lang, al[1], {}, file)); done.attr++; }
     return tag;
   });
 
@@ -116,7 +118,7 @@ function build(src, file, lang) {
   }
   for (const k of Object.keys(want)) {
     if (want[k] !== done[k]) {
-      problems.push(`${file}（${lang}）: data-i18n${k === 'text' ? '' : k === 'html' ? '-html' : '-title / -placeholder'} が ${want[k]} 個あるのに ${done[k]} 個しか置き換えられません。要素の中にタグを入れていないか確認してください`);
+      problems.push(`${file}（${lang}）: data-i18n${k === 'text' ? '' : k === 'html' ? '-html' : '-title / -placeholder / -aria-label'} が ${want[k]} 個あるのに ${done[k]} 個しか置き換えられません。要素の中にタグを入れていないか確認してください`);
     }
   }
   return h;
