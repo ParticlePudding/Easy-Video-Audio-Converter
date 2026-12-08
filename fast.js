@@ -8,6 +8,8 @@
 // =============================================================================
 
 export class FastUnavailable extends Error {}
+/** 開始位置がファイルの長さ以上で、何も書き出せないとき（ffmpeg.wasm に任せても同じなので、そのままエラーにする） */
+export class FastRangeError extends Error {}
 
 let mbPromise = null;
 // ライブラリ（約 0.8MB）は初めて使うときだけ読み込む
@@ -62,6 +64,12 @@ export async function fastConvert(file, plan, hooks = {}) {
       throw new FastUnavailable('AAC encoding is not available');
     }
 
+    // 開始位置がファイルの長さ以上なら、書き出すものがない
+    const duration = await input.computeDuration().catch(() => null);
+    if (plan.start != null && Number.isFinite(duration) && plan.start >= duration) {
+      throw new FastRangeError(`start ${plan.start}s is not before the end of the file (${duration.toFixed(2)}s)`);
+    }
+
     // 長辺を上限に収める（拡大はしない）。縦横は偶数にそろえる
     const dw = track.displayWidth, dh = track.displayHeight;
     const limit = Number(plan.longEdge) || Infinity;
@@ -111,9 +119,24 @@ export async function fastConvert(file, plan, hooks = {}) {
     await conversion.execute();
     const buf = output.target.buffer;
     if (!buf || !buf.byteLength) throw new FastUnavailable('empty output');
+    // ヘッダーだけで中身のない MP4 を「完了」にしないよう、映像のフレームが 1 つ以上あるか確かめる
+    if (!(await hasVideoFrame(mb, buf))) throw new FastUnavailable('output has no video frames');
     return new Blob([buf], { type: 'video/mp4' });
   } finally {
     input.dispose?.();
+  }
+}
+
+/** 書き出した MP4 に映像のフレームが 1 つ以上入っているか */
+async function hasVideoFrame(mb, buf) {
+  const out = new mb.Input({ source: new mb.BufferSource(buf), formats: mb.ALL_FORMATS });
+  try {
+    const v = await out.getPrimaryVideoTrack();
+    return !!(v && (await new mb.EncodedPacketSink(v).getFirstPacket()));
+  } catch {
+    return false;
+  } finally {
+    out.dispose?.();
   }
 }
 

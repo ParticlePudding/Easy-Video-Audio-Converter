@@ -1154,7 +1154,7 @@ let fastOK = false;          // この環境で使えるか（起動時に確認
 let currentFast = null;      // 実行中の変換（中止用）
 
 async function tryFast(job, p, o) {
-  const { fastConvert, FastUnavailable, isCanceledError } = await import('./fast.js');
+  const { fastConvert, FastUnavailable, FastRangeError, isCanceledError } = await import('./fast.js');
   const outName = outputName(job.file.name, 'mp4');
   const t0 = performance.now();
   setJob(job, 'running', 'job.preparing', {}, 0);
@@ -1180,6 +1180,10 @@ async function tryFast(job, p, o) {
     return true;
   } catch (e) {
     if (cancelled || (await isCanceledError(e))) throw new LocalizedError('job.cancelled');
+    if (e instanceof FastRangeError) {
+      appendLog(`[WebCodecs] ${e.message}`);
+      throw new LocalizedError('err.empty');
+    }
     appendLog(`[WebCodecs] ${e instanceof FastUnavailable ? 'not available' : 'failed'}: ${e?.message || e} → ffmpeg.wasm`);
     return false;
   } finally {
