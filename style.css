@@ -1,23 +1,23 @@
-/* ---- Material 3 のカラートークン（シードカラー #FF6B35 から作った配色） ---- */
+/* ---- Material 3 のカラートークン（インディゴ #5B4BD6 を元にした配色。背景はほぼ無彩色） ---- */
 :root {
-  --md-primary: #a23f16;
+  --md-primary: #5b4bd6;
   --md-on-primary: #ffffff;
-  --md-primary-container: #ffdbcf;
-  --md-on-primary-container: #380d00;
-  --md-secondary-container: #ffdbcf;
-  --md-on-secondary-container: #2c160d;
+  --md-primary-container: #e4dfff;
+  --md-on-primary-container: #170065;
+  --md-secondary-container: #e3e0f9;
+  --md-on-secondary-container: #1a1a2c;
   --md-tertiary-container: #f5e1a7;
   --md-on-tertiary-container: #231b00;
-  --md-surface: #fff8f6;
+  --md-surface: #fbf8ff;
   --md-surface-container-lowest: #ffffff;
-  --md-surface-container-low: #fff1ed;
-  --md-surface-container: #fceae5;
-  --md-surface-container-high: #f7e4df;
-  --md-surface-container-highest: #f1dfda;
-  --md-on-surface: #231917;
-  --md-on-surface-variant: #53433f;
-  --md-outline: #85736e;
-  --md-outline-variant: #d8c2bc;
+  --md-surface-container-low: #f5f2fa;
+  --md-surface-container: #efecf4;
+  --md-surface-container-high: #e9e7ef;
+  --md-surface-container-highest: #e4e1e9;
+  --md-on-surface: #1c1b20;
+  --md-on-surface-variant: #47464f;
+  --md-outline: #787680;
+  --md-outline-variant: #c9c5d0;
   --md-error: #ba1a1a;
   --md-success: #386a20;
   --md-on-success: #ffffff;
@@ -42,24 +42,24 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --md-primary: #ffb59d;
-    --md-on-primary: #5d1900;
-    --md-primary-container: #832c03;
-    --md-on-primary-container: #ffdbcf;
-    --md-secondary-container: #5d4035;
-    --md-on-secondary-container: #ffdbcf;
+    --md-primary: #c6bfff;
+    --md-on-primary: #2b1f87;
+    --md-primary-container: #4234b8;
+    --md-on-primary-container: #e4dfff;
+    --md-secondary-container: #464559;
+    --md-on-secondary-container: #e3e0f9;
     --md-tertiary-container: #534619;
     --md-on-tertiary-container: #f5e1a7;
-    --md-surface: #1a110f;
-    --md-surface-container-lowest: #140c0a;
-    --md-surface-container-low: #231917;
-    --md-surface-container: #271d1b;
-    --md-surface-container-high: #322825;
-    --md-surface-container-highest: #3d3230;
-    --md-on-surface: #f1dfda;
-    --md-on-surface-variant: #d8c2bc;
-    --md-outline: #a08c87;
-    --md-outline-variant: #53433f;
+    --md-surface: #131218;
+    --md-surface-container-lowest: #0e0d13;
+    --md-surface-container-low: #1c1b20;
+    --md-surface-container: #201f25;
+    --md-surface-container-high: #2a292f;
+    --md-surface-container-highest: #35343a;
+    --md-on-surface: #e5e1e9;
+    --md-on-surface-variant: #c9c5d0;
+    --md-outline: #928f99;
+    --md-outline-variant: #47464f;
     --md-error: #ffb4ab;
     --md-success: #9cd67d;
     --md-on-success: #0c3900;
@@ -124,7 +124,7 @@ h2:not(:first-child) { margin-top: 26px; }
   border: 2px dashed var(--line); border-radius: var(--radius); padding: 28px 16px;
   cursor: pointer; text-align: center; transition: border-color .15s, background .15s;
 }
-.drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); background: rgba(255, 107, 53, .06); background: color-mix(in srgb, var(--accent) 6%, transparent); outline: none; }
+.drop:hover, .drop:focus-visible, .drop.over { border-color: var(--accent); background: rgba(91, 75, 214, .06); background: color-mix(in srgb, var(--accent) 6%, transparent); outline: none; }
 .drop-icon { font-size: 28px; color: var(--accent); }
 .drop-main { font-weight: 600; }
 .drop-sub { color: var(--muted); font-size: .85rem; }
@@ -160,7 +160,7 @@ h2:not(:first-child) { margin-top: 26px; }
 .card-body b { grid-area: title; }
 .card-body small { grid-area: desc; }
 .card:hover { border-color: var(--accent); }
-.card[aria-checked="true"] { border-color: var(--accent); background: rgba(255, 107, 53, .1); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+.card[aria-checked="true"] { border-color: var(--accent); background: rgba(91, 75, 214, .1); background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
 .card-icon { font-size: 20px; line-height: 1; }
 .card-body b { font-size: .9rem; line-height: 1.35; }
 .card-body small { color: var(--muted); font-size: .74rem; line-height: 1.45; }
@@ -174,7 +174,7 @@ h2:not(:first-child) { margin-top: 26px; }
 .my-apply b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .my-apply small { color: var(--muted); font-size: .76rem; white-space: nowrap; }
 .my-apply:hover { border-color: var(--accent); }
-.my-apply[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: rgba(255, 107, 53, .1); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.my-apply[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: rgba(91, 75, 214, .1); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .my-del { border: 1px solid var(--line); background: transparent; color: var(--muted); padding: 0 12px; }
 .my-del:hover { color: var(--err); border-color: var(--err); }
 .my-tools, .save-row { display: flex; gap: 8px; flex-wrap: wrap; }
