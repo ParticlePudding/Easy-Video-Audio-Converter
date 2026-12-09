@@ -154,7 +154,14 @@ python -m http.server 8000
 
 ### 自動テスト
 
-変換ページの主な機能（調整プリセット、メタデータ削除、既存プリセット、マイプリセットの入力検証、日英の HTML と言語の切り替え）を Playwright + Chromium で確認します。ffmpeg / ffprobe と、HTML 生成の確認用に Node.js が必要です。
+Playwright + Chromium で、実際に変換して出力を ffprobe で検査します。ffmpeg / ffprobe と Node.js が必要です。
+
+- カスタム引数の検証（`tests/custom-args.test.mjs`）：ブラウザを使わない単体テスト。URL・別ファイルの入出力・危険なフォーマットやフィルタ・制御文字などを拒否することを確かめます（`node tests/custom-args.test.mjs` で単独でも実行できます）
+- 変換ページ：よく使うプリセット（調整・サイズ指定など）、メタデータ削除、映像のないファイル、高速変換（WebCodecs）、既存プリセット、マイプリセットの入力検証
+- トリミング：MP4 のフレーム単位の書き出し（フレーム数がぴったりか）、MP3・WAV の書き出し
+- 日英の HTML、言語の切り替えと案内、ライト／ダークの切り替え
+
+テストはまとまりごとに真っさらなブラウザ（localStorage・タブ・エンジン）で始まり、前のまとまりの状態には頼りません。
 
 ```sh
 pip install playwright && playwright install chromium   # 初回のみ

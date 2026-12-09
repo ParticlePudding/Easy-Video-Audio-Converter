@@ -76,6 +76,10 @@ def make_media():
     ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=30:duration=3', '-f', 'lavfi', '-i', 'sine=duration=3', '-i', cover,
        '-map', '0:v', '-map', '1:a', '-map', '2:v', '-c:v:0', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-c:v:1', 'png',
        '-disposition:v:1', 'attached_pic', '-shortest', m['cover_mp4'])
+    # トリミング用：25fps・6 秒・音声あり
+    m['trimsrc'] = os.path.join(WORK, 'trim-src.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6',
+       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', m['trimsrc'])
     return m
 
 
@@ -103,6 +107,9 @@ async def convert(page, path, preset, fields=None, tab='quick', expect='done'):
         await page.click('#clearBtn')
     await page.click(f'.tab[data-tab="{tab}"]')
     await page.click(f'[data-id="{preset}"]')
+    # 範囲（開始・終了）は指定がなければ空に戻す（前の変換の値を引き継がない）
+    await page.evaluate("""() => { for (const id of ['optStart', 'optEnd']) { const e = document.getElementById(id);
+      e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); } }""")
     for sel, val in (fields or {}).items():
         kind = await page.eval_on_selector(sel, 'e => e.tagName + ":" + e.type')
         if kind == 'SELECT:select-one':
@@ -144,7 +151,43 @@ def streams(info, kind):
     return [s for s in info['streams'] if s['codec_type'] == kind and not s.get('disposition', {}).get('attached_pic')]
 
 
+def count_frames(path):
+    r = subprocess.run(['ffprobe', '-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=nb_read_frames',
+                        '-of', 'csv=p=0', path], capture_output=True, text=True)
+    return int(r.stdout.strip() or 0)
+
+
+async def trim_export(page, fmt, fields):
+    """トリミング画面で書き出して、出力のパスを返す（失敗なら None と状態文言）"""
+    for sel, val in fields.items():
+        await page.fill(sel, str(val))
+        await page.dispatch_event(sel, 'change')
+    await page.select_option('#fmt', fmt)
+    await page.click('#exportBtn')
+    await page.wait_for_function("document.querySelector('#exportStatus a.dl-link') || /失敗|エラー|できません/.test(document.getElementById('exportStatus').textContent)", timeout=180000)
+    status = await page.eval_on_selector('#exportStatus', 'e => e.textContent')
+    if not await page.query_selector('#exportStatus a.dl-link'):
+        return None, status
+    name = await page.eval_on_selector('#exportStatus a.dl-link', 'e => e.download')
+    b64 = await page.evaluate("""async () => {
+      const r = await fetch(document.querySelector('#exportStatus a.dl-link').href);
+      const u = new Uint8Array(await r.arrayBuffer());
+      let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+      return btoa(s);
+    }""")
+    COUNTER[0] += 1
+    out = os.path.join(WORK, f'trim-{COUNTER[0]}-{name}')
+    with open(out, 'wb') as f:
+        f.write(base64.b64decode(b64))
+    return out, status
+
+
 async def main():
+    # カスタム引数の検証（ブラウザを使わない単体テスト）
+    r = subprocess.run(['node', 'tests/custom-args.test.mjs'], cwd=ROOT, capture_output=True, text=True)
+    last = (r.stdout.strip().splitlines() or [''])[-1]
+    ok(f'カスタム引数の検証の単体テスト（{last}）', r.returncode == 0, '\n'.join(l for l in r.stdout.splitlines() if l.startswith('FAIL')))
+
     media = make_media()
     async with async_playwright() as p:
         b = await p.chromium.launch()
@@ -287,6 +330,12 @@ async def main():
         log = await page.eval_on_selector('#log', 'e => e.textContent')
         ok('動画・音声を調整する：CRF 30 を反映', '-crf 30' in log)
 
+        # まとまりごとに真っさらなブラウザ（localStorage・タブ・エンジン）で始める。
+        # 前のまとまりの入力値や保存した設定に頼らず、同じタブでの変換の積み重ねでメモリも溜めない
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+
         # --- 映像のないファイル・ジャケット画像 -----------------------------------
         noVideo = 'このファイルには映像がありません'
         out, st = await convert(page, media['cover_mp3'], 'q-mp4', {'#optStart': '', '#optEnd': '', '#optMute': False})
@@ -343,6 +392,12 @@ async def main():
             ok('高速変換：音声あり＆AAC 不可の環境では ffmpeg.wasm に自動で切り替える', out and 'WebCodecs' not in st
                and 'AAC encoding is not available' in log and streams(probe(out), 'audio'), st)
             await page.set_checked('#optFast', True)
+
+        # まとまりごとに真っさらなブラウザ（localStorage・タブ・エンジン）で始める。
+        # 前のまとまりの入力値や保存した設定に頼らず、同じタブでの変換の積み重ねでメモリも溜めない
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
 
         # --- 既存プリセットの回帰 ------------------------------------------------
         await page.click('.tab[data-tab="quick"]')
@@ -410,6 +465,12 @@ async def main():
         vals = await page.evaluate("[optRotate.value, optSpeed.value, optVolume.value, optStripMeta.checked]")
         ok('起動時：マイプリセットの不正値は捨て、正しい値（volume=up）だけ使う', vals == ['none', '1', 'up', False], vals)
 
+        # まとまりごとに真っさらなブラウザ（localStorage・タブ・エンジン）で始める。
+        # 前のまとまりの入力値や保存した設定に頼らず、同じタブでの変換の積み重ねでメモリも溜めない
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+
         # --- 日英の HTML ------------------------------------------------------
         r = subprocess.run(['node', 'tools/build-html.mjs', '--check'], cwd=ROOT, capture_output=True, text=True)
         ok('日英の HTML が i18n.js と一致（tools/build-html.mjs --check）', r.returncode == 0, r.stderr.strip())
@@ -448,6 +509,26 @@ async def main():
         await page.wait_for_timeout(800)
         ok('英語を選んでいても、日本語版のトリミングを直接開いたらそのまま', await page.evaluate("location.pathname.endsWith('/trim.html') && !location.pathname.includes('/en/') && document.documentElement.lang === 'ja'"))
         await page.evaluate("localStorage.setItem('kantan-henkan.lang', JSON.stringify('ja'))")
+
+        # --- トリミングの書き出し -----------------------------------------------
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP', viewport={'width': 1440, 'height': 900})
+        page = await ctx.new_page()
+        await page.goto(URL + 'trim.html')
+        await page.set_input_files('#fileInput', media['trimsrc'])
+        await page.wait_for_selector('#startF', state='visible', timeout=180000)
+        await page.wait_for_selector('#exportBtn:not([disabled])', timeout=180000)
+        # フレーム 25〜75（1.0〜3.0 秒）を書き出す。終了は「そのフレームの手前まで」なので 50 フレーム
+        out, st = await trim_export(page, 'mp4', {'#endF': 75, '#startF': 25})
+        n = count_frames(out) if out else 0
+        a = streams(probe(out), 'audio') if out else []
+        ok('トリミング：MP4 でフレーム 25〜75 を書き出すと、ぴったり 50 フレーム・音声あり', n == 50 and len(a) == 1, (n, st))
+        out, st = await trim_export(page, 'mp3', {})
+        d = float(probe(out)['format']['duration']) if out else 0
+        ok('トリミング：MP3 で同じ範囲（2.0 秒）を書き出せる', out and streams(probe(out), 'audio')[0]['codec_name'] == 'mp3' and abs(d - 2.0) < 0.08, (d, st))
+        out, st = await trim_export(page, 'wav', {})
+        d = float(probe(out)['format']['duration']) if out else 0
+        ok('トリミング：WAV で同じ範囲（2.0 秒）を書き出せる', out and streams(probe(out), 'audio')[0]['codec_name'].startswith('pcm_') and abs(d - 2.0) < 0.01, (d, st))
 
         # --- ライト／ダークの切り替え ---------------------------------------------
         # トリミングの数値入力と ± ボタンに、読み上げ用の名前（title）がある

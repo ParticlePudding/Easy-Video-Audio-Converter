@@ -1,6 +1,7 @@
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, initLanguage, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
+import { splitArgs, checkCustomArgs, CONTROL_CHARS_G } from './custom-args.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
 import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
 
@@ -456,12 +457,9 @@ const CUSTOM_EXTS = [
   'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'wav', 'flac', 'aiff', 'ac3', 'mka',
   'png', 'jpg', 'jpeg', 'webp', 'bmp', 'tif', 'tiff', 'srt', 'vtt', 'ass',
 ];
-// 制御文字・双方向制御文字（表示の偽装に使われる）
-const CONTROL_CHARS_G = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g;
 const TIME_RE = /^\d+(\.\d+)?(:\d+(\.\d+)?){0,2}$/;
 const intIn = (v, lo, hi) => { const n = Number(v); return Number.isInteger(n) && n >= lo && n <= hi; };
 
-const CONTROL_CHARS = new RegExp(CONTROL_CHARS_G.source);
 const cleanName = (s) => String(s ?? '').replace(CONTROL_CHARS_G, '').trim().slice(0, 60);
 
 // オプション値を 1 つ検証。正しければ正規化した値、不正なら undefined
@@ -873,68 +871,8 @@ function readOptions() {
   };
 }
 
-// シェル風の引数分割（"..." と '...' に対応）
-function splitArgs(str) {
-  const out = [];
-  const re = /"([^"]*)"|'([^']*)'|(\S+)/g;
-  let m;
-  while ((m = re.exec(str))) out.push(m[1] ?? m[2] ?? m[3]);
-  return out;
-}
-
 const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
 
-
-// カスタム引数の検証。問題があればエラーメッセージ、なければ null
-// ※ 外部通信は CSP と Worker 内の通信遮断で止めている。ここは誤用・悪意あるプリセットへの追加の制限。
-//   出力は最後の {out} の 1 つだけ、入力は -i {in} だけに限定する（許可リスト方式）。
-const NOARG_FLAGS = new Set([
-  '-an', '-vn', '-sn', '-dn', '-y', '-n', '-shortest', '-hide_banner', '-nostats', '-stats', '-copyts',
-  '-start_at_zero', '-accurate_seek', '-noaccurate_seek', '-re', '-autorotate', '-noautorotate', '-nostdin',
-]);
-const BANNED_OPTS = /^-(protocol_(white|black)list|filter_script|filter_complex_script|\/.*|attach|dump_attachment|stdin|report|progress|vstats(_file)?|passlogfile)(:|$)/i;
-const BANNED_FORMATS = new Set(['tee', 'lavfi', 'concat', 'data', 'hls', 'dash', 'segment', 'ssegment', 'stream_segment', 'image2', 'image2pipe', 'fifo', 'rtp', 'rtsp', 'rtp_mpegts']);
-// ファイルや URL を自分で開くフィルタ（@インスタンス名も考慮）
-const BANNED_FILTERS = /(^|[^a-z0-9_])(a?movie|subtitles|ass|a?sendcmd|a?zmq|lv2|ladspa|sofalizer|frei0r|dnn_\w+|sr|derain|dnn_processing)(@[^=,;\[\]]*)?\s*(=|,|;|\[|$)/i;
-// プロトコル名らしき「xxx:」（引用符・エスケープを外した後で、区切り記号の直後にあるもの）
-const PROTOCOL_LIKE = /(^|[=,;:'"\[\]@|\s])(async|bluray|cache|concat|concatf|crypto|data|fd|ffrtmpcrypt|ffrtmphttp|file|ftp|gopher|gophers|hls|https?|httpproxy|icecast|ipfs|ipns|md5|mmsh|mmst|pipe|prompeg|rtmpe?s?|rtmpt[es]?|rtp|sctp|srtp|srt|subfile|tcp|tee|tls|udp|udplite|unix|zmq)\s*:/i;
-const normalizeToken = (s) => s.replace(/[\\'"]/g, '');
-
-// 戻り値: 問題があれば { key, vars }（翻訳キー）、なければ null
-function checkCustomArgs(str) {
-  const bad = (key, vars = {}) => ({ key, vars });
-  if (CONTROL_CHARS.test(str)) return bad('arg.control');
-  const tok = splitArgs(str);
-  if (!tok.length) return bad('arg.empty');
-  if (tok[tok.length - 1] !== '{out}') return bad('arg.lastOut');
-  let sawIn = false;
-  for (let i = 0; i < tok.length; i++) {
-    const a = tok[i];
-    const n = normalizeToken(a);
-    if (n.includes('://') || PROTOCOL_LIKE.test(n)) return bad('arg.url', { arg: a });
-    if (BANNED_FILTERS.test(n)) return bad('arg.filter', { arg: a });
-    if (a === '{out}') { if (i !== tok.length - 1) return bad('arg.outOnce'); continue; }
-    if (a.includes('{out}') || (a.includes('{in}') && a !== '{in}')) return bad('arg.standalone');
-    if (a.startsWith('-') && !/^-\d/.test(a)) {
-      if (BANNED_OPTS.test(a)) return bad('arg.banned', { arg: a });
-      if (NOARG_FLAGS.has(a)) continue;
-      const v = tok[i + 1];
-      if (v === undefined || v === '{out}') return bad('arg.noValue', { arg: a });
-      if (a === '-i') { if (v !== '{in}') return bad('arg.inputOnlyIn'); sawIn = true; }
-      else if (v === '{in}') return bad('arg.inAfterI');
-      if (/^-f(:|$)/.test(a) && BANNED_FORMATS.has(v.toLowerCase())) return bad('arg.format', { arg: v });
-      const nv = normalizeToken(v);
-      if (nv.includes('://') || PROTOCOL_LIKE.test(nv)) return bad('arg.url', { arg: v });
-      if (BANNED_FILTERS.test(nv)) return bad('arg.filter', { arg: v });
-      i++;   // 値を読み飛ばす
-      continue;
-    }
-    // オプションの値でも {out} でもない単独の引数 ＝ 追加の出力ファイルになるので禁止
-    return bad('arg.extraOutput', { arg: a });
-  }
-  if (!sawIn) return bad('arg.needIn');
-  return null;
-}
 
 // 映像を作るプリセットでは、映像は「本当の映像」の 1 本目（0:V:0。大文字 V は MP3 のジャケット画像などを除く）、
 // 音声は 1 本目を明示して選ぶ。自動選択だとジャケット画像を映像として変換しようとして失敗する
