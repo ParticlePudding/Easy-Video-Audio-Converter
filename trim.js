@@ -2,12 +2,12 @@
 import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { store, extOf, baseName, fmtSize, VIDEO_EXTS } from './common.js';
 import { t, initLanguage, applyStatic } from './i18n.js';
-import { LOCAL_ONLY, getCoreURLs } from './engine.js';
-import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
+import { LOCAL_ONLY, getCoreURLs, loadFFmpeg } from './engine.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey } from './memory.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
-  engine: $('engine'), engineText: $('engineText'), engineBar: $('engineBar'),
+  engine: $('engine'), engineText: $('engineText'), engineRetry: $('engineRetry'), engineBar: $('engineBar'),
   drop: $('drop'), fileInput: $('fileInput'), editor: $('editor'),
   fileName: $('fileName'), fileMeta: $('fileMeta'), openOther: $('openOther'),
   video: $('video'), audio: $('audio'), noPlay: $('noPlay'), lenBig: $('lenBig'),
@@ -18,7 +18,7 @@ const el = {
   startF: $('startF'), endF: $('endF'), lenF: $('lenF'), lenFramesBig: $('lenFramesBig'), posFrame: $('posFrame'), fpsInfo: $('fpsInfo'),
   fmt: $('fmt'), quality: $('quality'), abr: $('abr'), mute: $('mute'),
   qualityField: $('qualityField'), abrField: $('abrField'), muteField: $('muteField'),
-  exportBtn: $('exportBtn'), cancelBtn: $('cancelBtn'), exportStatus: $('exportStatus'), log: $('log'),
+  exportBtn: $('exportBtn'), cancelBtn: $('cancelBtn'), exportStatus: $('exportStatus'), srStatus: $('srStatus'), log: $('log'),
 };
 // 指で操作する端末では「クリック」ではなく「タップ」と案内する
 if (matchMedia('(pointer: coarse)').matches) document.querySelector('.trim-drop .drop-main').dataset.i18n = 'trim.dropTouch';
@@ -104,6 +104,7 @@ let onLogLine = null;
 
 function setEngine(st, key, ratio, vars = {}) {
   el.engine.dataset.state = st;
+  el.engineRetry.hidden = st !== 'error';
   el.engineText.textContent = t(key, vars);
   // 未読込の短い表示には、詳しい説明をツールチップで添える
   el.engine.title = key.endsWith('ngineIdle') || key === 'engine.idle' ? t(`${key}Long`) : '';
@@ -120,7 +121,7 @@ function loadEngine() {
     });
     const ff = new FFmpeg();
     ff.on('log', ({ message }) => { logCapture?.push(message); onLogLine?.(message); appendLog(message); });
-    await ff.load(urls);
+    await loadFFmpeg(ff, urls);
     ffmpeg = ff;
     state.mounted = false;
     setEngine('ready', 'engine.ready', 1);
@@ -131,6 +132,8 @@ function loadEngine() {
   }).finally(() => { loading = null; updateExportUI(); });
   return loading;
 }
+// 読み込みに失敗したら、ページを開き直さずにやり直せるようにする
+el.engineRetry.addEventListener('click', () => { loadEngine().catch(() => {}); });
 
 // ffmpeg は 1 つずつしか動かせないので、解析・波形作成・書き出しを順番に実行する
 let engineQueue = Promise.resolve();
@@ -265,6 +268,8 @@ async function openFile(file) {
 
   const mediaDur = await meta;
   if (state.file !== file) return;
+  // 拡張子は動画でも映像のないファイル（ブラウザで録音した WebM、音声だけの MP4 など）は音声として扱う
+  if (state.kind === 'video' && state.canPlay && mediaDur && !el.video.videoWidth) switchToAudio();
   const wave = await buildPeaks(file, mediaDur).catch((e) => ({ error: e }));
   if (state.file !== file) return;   // 途中で別のファイルが開かれた
   if (!state.canPlay) { el.video.hidden = true; el.noPlay.hidden = false; }
@@ -289,7 +294,9 @@ async function openFile(file) {
   // 動画はフレームレートを調べて、フレーム番号での表示・指定を有効にする
   if (state.kind === 'video') {
     const info = await probe().catch(() => null);
-    if (state.file !== file || !info?.fps) return;
+    if (state.file !== file || !info) return;
+    if (!info.hasVideo) { switchToAudio(); return; }
+    if (!info.fps) return;
     state.fps = info.fps;
     state.vfr = info.vfr;
     // 終了をフレームの境界にそろえる（長さがちょうど N フレームになるように）
@@ -298,6 +305,15 @@ async function openFile(file) {
     syncInputs();
     draw();
   }
+}
+
+// 映像がないと分かったファイルを、音声の画面・書き出し形式に切り替える（再生は video 要素のまま）
+function switchToAudio() {
+  state.kind = 'audio';
+  el.editor.classList.add('is-audio');
+  el.video.hidden = true;
+  setupFormats();
+  showFrameUI();
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +364,7 @@ async function peaksByFfmpeg() {
   const out = '/wave.pcm';
   const code = await execSafe(ff, ['-hide_banner', '-y', ...LOCAL_ONLY, '-i', inPath, '-vn', '-ac', '1', '-ar', String(DECODE_RATE),
     '-f', 's16le', '-threads', '1', ...LOCAL_ONLY, out]);
-  if (code !== 0) throw new Error('no audio');
+  if (code !== 0) { await ff.deleteFile(out).catch(() => {}); throw new Error('no audio'); }
   const data = await ff.readFile(out);
   await ff.deleteFile(out).catch(() => {});
   const i16 = new Int16Array(data.buffer, data.byteOffset, Math.floor(data.byteLength / 2));
@@ -366,11 +382,12 @@ async function probeNow() {
   let text = '';
   try { await ff.exec(['-hide_banner', ...LOCAL_ONLY, '-i', inPath]); }
   finally { text = logCapture.join('\n'); logCapture = null; }
-  const info = { duration: 0, fps: null, vfr: false };
+  const info = { duration: 0, fps: null, vfr: false, hasVideo: false };
   const m = text.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
   if (m) info.duration = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
   const v = text.split('\n').find((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
   if (v) {
+    info.hasVideo = true;
     const avg = Number(v.match(/([\d.]+) fps/)?.[1]);
     const tbr = Number(v.match(/([\d.]+) tbr/)?.[1]);
     // 公称のフレームレート（tbr）を優先。平均（fps）と大きく違えば可変フレームレートとみなす
@@ -838,10 +855,15 @@ el.canvas.addEventListener('pointercancel', endDrag);
 // ---------------------------------------------------------------------------
 document.addEventListener('keydown', (e) => {
   if (!state.duration || el.editor.hidden) return;
-  const tag = document.activeElement?.tagName;
-  if (tag === 'INPUT' && document.activeElement.type !== 'checkbox' && document.activeElement.type !== 'range') return;
+  const ae = document.activeElement;
+  const tag = ae?.tagName;
+  if (tag === 'INPUT' && ae.type !== 'checkbox' && ae.type !== 'range') return;
   if (tag === 'SELECT' || tag === 'TEXTAREA' || e.ctrlKey || e.metaKey || e.altKey) return;
   const k = e.key;
+  // ボタン・チェックボックス・スライダーなどにフォーカスがあるときは、Space・矢印・Home/End はその部品の操作に任せる
+  // （再生やシークに使うのは、ページ本体かタイムラインにフォーカスがあるときだけ）
+  const onControl = ae && ae !== document.body && ae !== el.tl && !el.tl.contains(ae);
+  if (onControl && (k === ' ' || k === 'Enter' || k.startsWith('Arrow') || k === 'Home' || k === 'End')) return;
   if (k === ' ') { e.preventDefault(); togglePlay(); }
   else if (k === 'ArrowLeft' || k === 'ArrowRight') {
     e.preventDefault();
@@ -896,16 +918,23 @@ el.mute.addEventListener('change', updateExportUI);
 let lastResultUrl = null;
 // 書き出し状態の表示（言語を切り替えたら描き直せるよう、内容を覚えておく）
 let statusView = null;
-function setStatus(key, vars = {}) { statusView = { key, vars }; renderStatus(); }
-function renderStatus() {
+function setStatus(key, vars = {}) { statusView = { key, vars }; renderStatus(true); }
+// announce: スクリーンリーダーにも読ませるか（進捗の数字は読ませない。言語の切り替えで描き直すときも読ませない）
+function renderStatus(announce = false) {
   el.exportStatus.innerHTML = '';
   if (!statusView) return;
-  if (!statusView.result) { el.exportStatus.textContent = t(statusView.key, statusView.vars); return; }
+  const say = (text) => { if (announce && statusView.key !== 'trim.progress') el.srStatus.textContent = text; };
+  if (!statusView.result) {
+    el.exportStatus.textContent = t(statusView.key, statusView.vars);
+    say(el.exportStatus.textContent);
+    return;
+  }
   const r = statusView.result;
   const parts = [t('trim.done', { size: fmtSize(r.size), sec: r.sec })];
   if (r.actual) parts.push(t('trim.actual', { len: r.actual.toFixed(r.digits) }) + (r.frames ? t('trim.actualFramesParen', { n: r.frames }) : ''));
   const msg = document.createElement('span');
   msg.textContent = parts.join(t('trim.sep'));
+  say(msg.textContent);
   const a = document.createElement('a');
   a.className = 'dl-link';
   a.href = lastResultUrl;
@@ -942,6 +971,7 @@ el.exportBtn.addEventListener('click', async () => {
   }
 
   async function exportNow() {
+    if (cancelled) throw new Error('cancelled');   // 解析・波形作成の順番待ちの間に中止された
     const ff = await loadEngine();
     if (cancelled) throw new Error('cancelled');   // 読み込み中に中止された
     const inPath = await mountInput(ff);
@@ -973,13 +1003,22 @@ el.exportBtn.addEventListener('click', async () => {
       status('trim.progress', { pct: Math.min(100, Math.round((done / len) * 100)) });
     };
     const mark = logBuf.length;
-    const code = await execSafe(ff, args);
-    onLogLine = null;
-    const runLog = logBuf.slice(Math.max(0, mark - 200));
-    if (code !== 0) throw new Error(t(ffmpegErrorKey(runLog) || 'err.ffmpeg', { code }));
-    if (wroteNothing(runLog)) throw new Error(t('err.empty'));
-    const data = await ff.readFile(out);
-    await ff.deleteFile(out).catch(() => {});
+    let data;
+    exportRunning = true;
+    try {
+      const code = await execSafe(ff, args);
+      onLogLine = null;
+      if (cancelled) throw new Error('cancelled');
+      const runLog = logBuf.slice(Math.max(0, mark - 200));
+      if (code !== 0) throw new Error(t(ffmpegErrorKey(runLog, { visual: fmt === 'mp4' }) || 'err.ffmpeg', { code }));
+      // 成功扱いでも中身が空のことがある（ログの集計は KB に丸められるので実サイズで見る）
+      data = await ff.readFile(out).catch(() => null);
+      if (!data?.length) throw new Error(t('err.empty'));
+    } finally {
+      exportRunning = false;
+      // 失敗・中止のときも途中まで書かれた出力を消す（ffmpeg が止められていれば何もしない）
+      if (ffmpeg === ff) await ff.deleteFile(out).catch(() => {});
+    }
     const mime = { mp4: 'video/mp4', mp3: 'audio/mpeg', wav: 'audio/wav' }[fmt];
     const blob = new Blob([data.buffer], { type: mime });
     if (lastResultUrl) URL.revokeObjectURL(lastResultUrl);
@@ -987,19 +1026,22 @@ el.exportBtn.addEventListener('click', async () => {
     const name = `${baseName(file.name)}_${start.toFixed(1)}-${(start + len).toFixed(1)}s.${fmt}`;
     // 書き出したファイルの実際の長さを確認して表示
     const actual = await mediaDuration(lastResultUrl, fmt === 'mp4' ? 'video' : 'audio');
+    if (cancelled) throw new Error('cancelled');   // 長さの確認中に中止された（結果は出さない）
     statusView = { result: { name, size: blob.size, actual, digits, sec: ((performance.now() - t0) / 1000).toFixed(1), frames: fmt === 'mp4' ? lastFrame : null } };
-    renderStatus();
+    renderStatus(true);
     const a = document.createElement('a');
     a.href = lastResultUrl; a.download = name; a.click();
   }
 });
 
 let cancelled = false;
+let exportRunning = false;   // 書き出しの ffmpeg が実際に動いているか
 el.cancelBtn.addEventListener('click', () => {
   if (!exporting) return;
   cancelled = true;
-  if (!ffmpeg) {
-    // エンジンの読み込み中：読み込みはそのまま続け（次に使う）、書き出しは始めない（exportNow で止める）
+  if (!ffmpeg || !exportRunning) {
+    // エンジンの読み込み中や、解析・波形作成の順番待ちの間：それらは止めずに続け（次に使う）、
+    // 書き出しは始めない（exportNow で止める）
     setStatus('job.cancelled');
     return;
   }

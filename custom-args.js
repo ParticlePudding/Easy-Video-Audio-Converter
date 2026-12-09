@@ -21,9 +21,37 @@ export function splitArgs(str) {
 // カスタム引数の検証。問題があればエラーメッセージ、なければ null
 // ※ 外部通信は CSP と Worker 内の通信遮断で止めている。ここは誤用・悪意あるプリセットへの追加の制限。
 //   出力は最後の {out} の 1 つだけ、入力は -i {in} だけに限定する（許可リスト方式）。
+// 値を取らないオプション（-no で始まる真偽値オプションも、値を取るものの一覧になければこちら扱い）
 const NOARG_FLAGS = new Set([
   '-an', '-vn', '-sn', '-dn', '-y', '-n', '-shortest', '-hide_banner', '-nostats', '-stats', '-copyts',
   '-start_at_zero', '-accurate_seek', '-noaccurate_seek', '-re', '-autorotate', '-noautorotate', '-nostdin',
+  '-benchmark', '-benchmark_all', '-psnr', '-ignore_unknown', '-copyinkf', '-noautoscale', '-autoscale',
+  '-copy_unknown', '-bitexact', '-ignore_chapters', '-reinit_filter',
+]);
+// 値を取るオプション（許可リスト）。ストリーム指定（-c:v、-b:a、-metadata:s:a:0 など）は「:」より前で判定する。
+// ffmpeg は一覧にないオプションの値の扱いが分からず、値を出力ファイルとみなすことがあるので、
+// 一覧にないオプションは使えないことにする（値を取らないものを値ありと誤解すると、次の引数が追加の出力になる）
+const VALUE_OPTS = new Set([
+  '-i', '-f', '-c', '-codec', '-vcodec', '-acodec', '-scodec', '-b', '-ab', '-vb', '-maxrate', '-minrate', '-bufsize',
+  '-crf', '-qp', '-q', '-qscale', '-qmin', '-qmax', '-cq', '-preset', '-tune', '-profile', '-level', '-pix_fmt',
+  '-vf', '-af', '-filter', '-filter_complex', '-lavfi', '-map', '-map_metadata', '-map_chapters', '-metadata',
+  '-ss', '-sseof', '-t', '-to', '-fs', '-itsoffset', '-r', '-fpsmax', '-framerate', '-s', '-aspect', '-ar', '-ac',
+  '-sample_fmt', '-channel_layout', '-ch_layout', '-frames', '-vframes', '-aframes', '-g', '-keyint_min', '-bf',
+  '-refs', '-sc_threshold', '-force_key_frames', '-movflags', '-x264-params', '-x265-params', '-x264opts',
+  '-threads', '-filter_threads', '-filter_complex_threads', '-tag', '-vtag', '-atag', '-disposition',
+  '-max_muxing_queue_size', '-fflags', '-avoid_negative_ts', '-loop', '-stream_loop', '-cpu-used', '-deadline',
+  '-row-mt', '-tile-columns', '-tile-rows', '-lag-in-frames', '-auto-alt-ref', '-arnr-maxframes', '-arnr-strength',
+  '-quality', '-compression_level', '-lossless', '-vsync', '-fps_mode', '-async', '-strict', '-loglevel', '-v',
+  '-sws_flags', '-color_primaries', '-color_trc', '-colorspace', '-color_range', '-field_order', '-top',
+  '-bsf', '-vbsf', '-absf', '-aq-mode', '-aq-strength', '-psy-rd', '-application', '-vbr', '-frame_duration',
+  '-cutoff', '-id3v2_version', '-write_xing', '-write_id3v1', '-flags', '-movflags', '-brand', '-frag_duration',
+  '-min_frag_duration', '-time_base', '-enc_time_base', '-video_track_timescale', '-muxdelay', '-muxpreload',
+  '-max_interleave_delta', '-copytb', '-copypriorkf', '-thread_type', '-slices', '-coder', '-trellis',
+  '-me_method', '-me_range', '-subq', '-partitions', '-weightp', '-b_strategy', '-nr', '-x265-params',
+  '-speed', '-cpu_used', '-loop_output', '-final_delay', '-gifflags', '-pred', '-frame_size',
+  '-apply_cropping', '-display_rotation', '-display_hflip', '-display_vflip',
+  '-pass', '-audio_service_type', '-dialnorm', '-reservoir', '-joint_stereo', '-abr', '-mapping_family',
+  '-packet_loss', '-fec', '-vad', '-dtx', '-frame_drop_threshold', '-shortest_buf_duration', '-dcodec',
 ]);
 const BANNED_OPTS = /^-(protocol_(white|black)list|filter_script|filter_complex_script|\/.*|attach|dump_attachment|stdin|report|progress|vstats(_file)?|passlogfile)(:|$)/i;
 const BANNED_FORMATS = new Set(['tee', 'lavfi', 'concat', 'data', 'hls', 'dash', 'segment', 'ssegment', 'stream_segment', 'image2', 'image2pipe', 'fifo', 'rtp', 'rtsp', 'rtp_mpegts']);
@@ -51,6 +79,12 @@ export function checkCustomArgs(str) {
     if (a.startsWith('-') && !/^-\d/.test(a)) {
       if (BANNED_OPTS.test(a)) return bad('arg.banned', { arg: a });
       if (NOARG_FLAGS.has(a)) continue;
+      const base = a.split(':')[0];
+      if (!VALUE_OPTS.has(base)) {
+        // -no で始まる真偽値オプション（-noautoscale など）は値を取らない
+        if (/^-no[a-z_]+$/.test(a)) continue;
+        return bad('arg.unknownOpt', { arg: a });
+      }
       const v = tok[i + 1];
       if (v === undefined || v === '{out}') return bad('arg.noValue', { arg: a });
       // オプションの値の中に {in} / {out} を埋め込むのも禁止（置き換えると別のファイル指定になりうる）

@@ -25,6 +25,7 @@ const DICT = {
     'engine.loadingBytes': 'エンジンを読み込み中… {got} / {total} MB',
     'engine.ready': 'エンジン準備完了',
     'engine.error': '読み込みに失敗しました: {msg}',
+    'engine.retry': '再読み込み',
     'engine.restarting': 'エンジンを再起動中…',
 
     // 手順
@@ -134,7 +135,7 @@ const DICT = {
     'long.1920': '1920px（フルHD）',
     'long.1280': '1280px（HD）',
     'long.854': '854px（480p）',
-    'opt.vfps': 'フレームレート',
+    'opt.vfps': 'フレームレート（上限）',
     'vfps.orig': '元のまま',
     'opt.imgq': '画像の品質（1〜100）',
     'opt.imgq.hint': '大きいほど高画質・大きいファイル',
@@ -193,6 +194,7 @@ const DICT = {
     'my.confirmDelete': 'マイプリセット「{name}」を削除しますか？',
     'my.namePrompt': 'マイプリセットの名前',
     'my.badValues': '保存できない値があります: {keys}',
+    'list.sep': '、',
     'my.confirmOverwrite': '「{name}」は既にあります。上書きしますか？',
     'my.tooMany': 'マイプリセットは {max} 件までです',
     'my.saveFailed': '保存に失敗しました（ブラウザの保存容量が不足している可能性があります）。不要なマイプリセットを削除してから再度お試しください。',
@@ -203,6 +205,7 @@ const DICT = {
     'import.tooMany': 'プリセットが多すぎます（{max} 件まで）',
     'import.nothingValid': '読み込めるプリセットがありませんでした（形式や値が不正です）',
     'import.customConfirm': 'このファイルには ffmpeg の引数を直接指定するプリセットが {n} 件含まれています。\n信頼できる相手から受け取ったものか、内容を確認してください。\n\n{lines}\n\n取り込みますか？',
+    'custom.runConfirm': '保存されていた ffmpeg の引数で実行します。内容を確認してください。\n\nffmpeg {args}\n\n実行しますか？',
     'import.moreItems': '…ほか {n} 件',
     'import.overLimit': '取り込むとマイプリセットが {max} 件を超えます',
     'import.done': 'インポートしました（追加 {added} 件・同名の上書き {replaced} 件）',
@@ -227,6 +230,7 @@ const DICT = {
     'err.noStream': '出力できる映像・音声がありません（形式や範囲を確認してください）',
     'err.noVideo': 'このファイルには映像がありません。音声だけのファイルは「音声を取り出す」か、「形式を指定」の音声の形式を使ってください',
     'err.empty': '出力が空でした。開始位置がファイルの長さを超えていないか確認してください',
+    'err.unexpected': '変換できませんでした（詳細: {msg}）',
     'err.oddSize': '縦横のピクセル数が奇数のため書き出せませんでした',
     'err.badInput': 'ファイルを読み取れませんでした（壊れているか、対応していない形式です）',
     'err.startBeyond': '開始位置がファイルの長さ（{dur} 秒）を超えています',
@@ -328,6 +332,7 @@ const DICT = {
     'arg.standalone': '{in} / {out} は単独で指定してください',
     'arg.banned': '{arg} は指定できません',
     'arg.noValue': '{arg} に値がありません',
+    'arg.unknownOpt': '{arg} はカスタム引数では使えないオプションです（値の扱いを確かめられないため）',
     'arg.inputOnlyIn': '-i に指定できるのは {in} だけです',
     'arg.inAfterI': '{in} は -i の後にだけ指定できます',
     'arg.format': '-f {arg} は使えません',
@@ -353,6 +358,7 @@ const DICT = {
     'engine.loadingBytes': 'Loading engine… {got} / {total} MB',
     'engine.ready': 'Engine ready',
     'engine.error': 'Failed to load: {msg}',
+    'engine.retry': 'Retry',
     'engine.restarting': 'Restarting engine…',
 
     'step1': 'Choose files',
@@ -455,7 +461,7 @@ const DICT = {
     'long.1920': '1920px (Full HD)',
     'long.1280': '1280px (HD)',
     'long.854': '854px (480p)',
-    'opt.vfps': 'Frame rate',
+    'opt.vfps': 'Frame rate (max)',
     'vfps.orig': 'Original',
     'opt.imgq': 'Image quality (1-100)',
     'opt.imgq.hint': 'Higher = better quality, larger file',
@@ -512,6 +518,7 @@ const DICT = {
     'my.confirmDelete': 'Delete my preset “{name}”?',
     'my.namePrompt': 'Name for this preset',
     'my.badValues': 'Some values cannot be saved: {keys}',
+    'list.sep': ', ',
     'my.confirmOverwrite': '“{name}” already exists. Overwrite it?',
     'my.tooMany': 'You can have up to {max} presets',
     'my.saveFailed': 'Could not save (your browser storage may be full). Delete presets you no longer need and try again.',
@@ -522,6 +529,7 @@ const DICT = {
     'import.tooMany': 'Too many presets ({max} max)',
     'import.nothingValid': 'No presets could be imported (invalid format or values)',
     'import.customConfirm': 'This file contains {n} preset(s) that pass arguments directly to ffmpeg.\nMake sure it came from someone you trust and check the contents.\n\n{lines}\n\nImport them?',
+    'custom.runConfirm': 'This will run ffmpeg with saved arguments. Please check them.\n\nffmpeg {args}\n\nRun now?',
     'import.moreItems': '…and {n} more',
     'import.overLimit': 'Importing would exceed the limit of {max} presets',
     'import.done': 'Imported ({added} added, {replaced} replaced with the same name)',
@@ -544,6 +552,7 @@ const DICT = {
     'err.noStream': 'There is no video or audio to output (check the format and range)',
     'err.noVideo': 'This file has no video. For audio-only files, use “Extract audio” or an audio format under “By format”.',
     'err.empty': 'The output was empty. Check that the start position is within the file length.',
+    'err.unexpected': 'Conversion failed (details: {msg})',
     'err.oddSize': 'Could not export because the width or height is an odd number of pixels',
     'err.badInput': 'Could not read the file (it may be damaged or in an unsupported format)',
     'err.startBeyond': 'The start position is beyond the file length ({dur} s)',
@@ -643,6 +652,7 @@ const DICT = {
     'arg.standalone': '{in} / {out} must be used on their own',
     'arg.banned': '{arg} is not allowed',
     'arg.noValue': '{arg} needs a value',
+    'arg.unknownOpt': '{arg} cannot be used in custom arguments (its value handling cannot be checked)',
     'arg.inputOnlyIn': 'Only {in} can be used with -i',
     'arg.inAfterI': '{in} can only follow -i',
     'arg.format': '-f {arg} is not allowed',
@@ -707,7 +717,7 @@ const NOTICES_URL = typeof document !== 'undefined' ? new URL('./THIRD_PARTY_NOT
 function alternateUrl() {
   const name = location.pathname.split('/').pop();
   const file = name === 'index.html' ? '' : name;
-  return new URL((current === 'ja' ? 'en/' : '../') + file, location.href).href;
+  return new URL(`${current === 'ja' ? 'en/' : '../'}${file}?lang=${current === 'ja' ? 'en' : 'ja'}`, location.href).href;
 }
 
 export function initLanguage(store) {

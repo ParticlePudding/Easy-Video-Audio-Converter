@@ -80,13 +80,35 @@ def make_media():
     m['trimsrc'] = os.path.join(WORK, 'trim-src.mp4')
     ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6',
        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', m['trimsrc'])
+    # 音声だけの WebM（ブラウザの録音と同じ Opus）
+    m['audio_webm'] = os.path.join(WORK, 'voice-only.webm')
+    ff('-f', 'lavfi', '-i', 'sine=frequency=500:duration=3', '-c:a', 'libopus', '-b:a', '64k', m['audio_webm'])
+    # 長さが書かれていない WebM（パイプに書き出すと Duration が入らない。ブラウザの録画と同じ）
+    m['nodur_webm'] = os.path.join(WORK, 'no-duration.webm')
+    with open(m['nodur_webm'], 'wb') as f:
+        subprocess.run(['ffmpeg', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=3',
+                        '-f', 'lavfi', '-i', 'sine=duration=3', '-c:v', 'libvpx', '-b:v', '300k', '-c:a', 'libopus', '-shortest',
+                        '-f', 'webm', 'pipe:1'], check=True, stdout=f)
+    # 真っ黒な動画（切り出した PNG が 0.5KB 未満になる）
+    m['black'] = os.path.join(WORK, 'all-black.mp4')
+    ff('-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', m['black'])
+    # キーフレームが先頭にしかない 6 秒の動画（再エンコードなしの分割では区切れない）
+    m['onekey'] = os.path.join(WORK, 'one-keyframe.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p',
+       '-g', '1000', '-keyint_min', '1000', '-sc_threshold', '0', m['onekey'])
+    # 24fps の動画（SNS投稿用の 30fps に上げない）
+    m['fps24'] = os.path.join(WORK, 'film-24fps.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=2', '-f', 'lavfi', '-i', 'sine=duration=2',
+       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', m['fps24'])
     return m
 
 
 PROMPT = {'answer': None}   # prompt に入力する文字列（None なら既定値のまま OK）
+DIALOGS = []                 # 出たダイアログ（confirm・alert）の文言
 
 
 async def on_dialog(d):
+    DIALOGS.append(d.message)
     if d.type == 'prompt' and PROMPT['answer'] is not None:
         await d.accept(PROMPT['answer'])
     else:
@@ -123,7 +145,7 @@ async def convert(page, path, preset, fields=None, tab='quick', expect='done'):
     await page.wait_for_function("document.querySelector('.job') && ['done','error'].includes(document.querySelector('.job').dataset.state)", timeout=300000)
     state = await page.eval_on_selector('.job', 'e => e.dataset.state')
     status = await page.eval_on_selector('.job .job-status', 'e => e.textContent')
-    if state != 'done':
+    if state != 'done' or not await page.query_selector('.job a.dl'):   # 失敗、または分割（ZIP ボタンだけ）
         return None, status
     name = await page.eval_on_selector('.job a.dl', 'e => e.download')
     b64 = await page.evaluate("""async () => {
@@ -137,6 +159,15 @@ async def convert(page, path, preset, fields=None, tab='quick', expect='done'):
     with open(out, 'wb') as f:
         f.write(base64.b64decode(b64))
     return out, status
+
+
+async def wait_js(page, expr, timeout=180):
+    """CSP が有効なページでも使える待ち（wait_for_function はページ内で文字列を評価するので CSP に止められる）"""
+    for _ in range(int(timeout * 10)):
+        if await page.evaluate(expr):
+            return True
+        await asyncio.sleep(0.1)
+    raise TimeoutError(expr)
 
 
 def tags(path):
@@ -479,6 +510,90 @@ async def main():
         ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
         page = await fresh_page(ctx)
 
+        # --- 映像・長さのないファイル、小さい出力、分割の個数、フレームレート -------------
+        noVideo = 'このファイルには映像がありません'
+        out, st = await convert(page, media['audio_webm'], 'png', {}, tab='format')
+        ok('音声だけの WebM を PNG に → 「映像がありません」（音声がない、とは言わない）', out is None and noVideo in st, st)
+        sr = await page.evaluate("document.getElementById('srStatus').textContent")
+        ok('失敗はスクリーンリーダー用の領域（role=status）にも出す', 'voice-only.webm' in sr and noVideo in sr, sr)
+        out, st = await convert(page, media['black'], 'q-still', {'#optWidth': '320', '#optStart': ''}, tab='quick')
+        ok('真っ黒な動画の静止画（0.5KB 未満の PNG）も「出力が空」にしない', out is not None and os.path.getsize(out) < 512, (st, out and os.path.getsize(out)))
+        sr = await page.evaluate("document.getElementById('srStatus').textContent")
+        ok('完了はスクリーンリーダー用の領域にも出す', sr.startswith('all-black.mp4: 完了'), sr)
+        out, st = await convert(page, media['nodur_webm'], 'q-adjust', {'#optRotate': 'cw'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('長さの書かれていない WebM も「動画・音声を調整する」で変換できる', out and (v.get('width'), v.get('height')) == (240, 320), (st, v.get('width')))
+        out, st = await convert(page, media['onekey'], 'q-split', {'#optSplitBy': 'time', '#optSplitTime': '2', '#optSplitExact': False})
+        ok('時間指定の分割でも、キーフレームが足りず少なくなったら案内する', '指定は 3 個' in st, st)
+        out, st = await convert(page, media['fps24'], 'q-sns', {'#optEnd': ''})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('SNS投稿用：24fps の動画は 30fps に上げない', out and v.get('r_frame_rate') == '24/1', (v.get('r_frame_rate'), st))
+        # 保存されていたカスタム引数は、このページで初めて実行する前に中身を見せて確認する
+        await page.evaluate("""() => localStorage.setItem('kantan-henkan.mypresets', JSON.stringify([{ id: 'c1', name: 'stored-custom',
+          preset: 'custom', options: { custom: '-i {in} -vn -c:a libmp3lame -b:a 96k {out}', customExt: 'mp3' } }]))""")
+        await page.reload()
+        await page.wait_for_selector('#engine[data-state="ready"]', timeout=180000)
+        await page.click('.tab[data-tab="my"]')
+        await page.click('.my-item:has-text("stored-custom") .my-apply')
+        DIALOGS.clear()
+        await page.set_input_files('#fileInput', media['plain_mp3'])
+        await page.click('#runBtn')
+        await page.wait_for_function("document.querySelector('.job') && ['done','error'].includes(document.querySelector('.job').dataset.state)", timeout=120000)
+        ok('保存されていたカスタム引数は、実行前に内容を見せて確認する', any('-b:a 96k' in d for d in DIALOGS), DIALOGS)
+        DIALOGS.clear()
+        await page.click('#clearBtn')
+        await page.set_input_files('#fileInput', media['plain_mp3'])
+        await page.click('#runBtn')
+        await page.wait_for_function("document.querySelector('.job') && ['done','error'].includes(document.querySelector('.job').dataset.state)", timeout=120000)
+        ok('確認は同じページで 1 回だけ', not DIALOGS, DIALOGS)
+
+        # トリミング：音声だけの WebM は音声として扱う／チェックボックスは Space で切り替わる
+        await page.goto(URL + 'trim.html')
+        await page.set_input_files('#fileInput', media['audio_webm'])
+        await page.wait_for_selector('#exportBtn:not([disabled])', timeout=180000)
+        fmts = await page.eval_on_selector_all('#fmt option', 'x => x.map(o => o.value)')
+        ok('トリミング：音声だけの WebM は音声として扱う（書き出しは MP3・WAV）', fmts == ['mp3', 'wav'], fmts)
+        await page.focus('#loop')
+        before = await page.is_checked('#loop')
+        await page.keyboard.press('Space')
+        st = await page.evaluate("[document.getElementById('loop').checked, document.querySelector('audio:not([hidden]), video').paused]")
+        ok('トリミング：チェックボックスにフォーカスがあれば Space で切り替わり、再生は始まらない', st == [not before, True], st)
+        await page.focus('#zoom')
+        z0 = await page.eval_on_selector('#zoom', 'e => e.value')
+        await page.keyboard.press('ArrowRight')
+        z1 = await page.eval_on_selector('#zoom', 'e => e.value')
+        ok('トリミング：スライダーにフォーカスがあれば → で値が動く', z1 != z0, (z0, z1))
+        out, st = await trim_export(page, 'wav', {})
+        sr = await page.evaluate("document.getElementById('srStatus').textContent")
+        ok('トリミング：書き出しの完了だけをスクリーンリーダー用の領域に出す（進捗は出さない）', out is not None and sr.startswith('完了'), sr)
+
+        # --- CSP を有効にしたまま（ほかのテストは CSP を外している） ------------------------
+        await ctx.close()
+        ctx = await b.new_context(locale='ja-JP')
+        page = await ctx.new_page()
+        page.on('dialog', lambda d: asyncio.ensure_future(on_dialog(d)))
+        violations = []
+        page.on('console', lambda m: 'Content Security Policy' in m.text and violations.append(m.text))
+        await page.goto(URL + 'index.html')
+        await wait_js(page, "document.getElementById('engine').dataset.state === 'ready'")
+        await page.click('[data-id="q-mp3"]')
+        await page.set_input_files('#fileInput', media['plain_mp3'])
+        await page.click('#runBtn')
+        await wait_js(page, "['done','error'].includes(document.querySelector('.job')?.dataset.state)")
+        st = await page.evaluate("[document.querySelector('.job').dataset.state, document.querySelector('.job .job-status').textContent]")
+        ok('CSP 有効：エンジンを読み込んで変換できる', st[0] == 'done', st)
+        await page.goto(URL + 'trim.html')
+        await page.set_input_files('#fileInput', media['trimsrc'])
+        await wait_js(page, "!document.getElementById('exportBtn').disabled")
+        await page.select_option('#fmt', 'wav')
+        await page.click('#exportBtn')
+        await wait_js(page, "!!document.querySelector('#exportStatus a.dl-link') || /失敗|できません/.test(document.getElementById('exportStatus').textContent)")
+        ok('CSP 有効：トリミングで書き出せる', await page.evaluate("!!document.querySelector('#exportStatus a.dl-link')"))
+        ok('CSP 有効：CSP 違反がコンソールに出ない', not violations, violations[:3])
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+
         # --- 日英の HTML ------------------------------------------------------
         r = subprocess.run(['node', 'tools/build-html.mjs', '--check'], cwd=ROOT, capture_output=True, text=True)
         ok('日英の HTML が i18n.js と一致（tools/build-html.mjs --check）', r.returncode == 0, r.stderr.strip())
@@ -504,10 +619,18 @@ async def main():
         await page.click('#langLink')
         await page.wait_for_function("!location.pathname.includes('/en/') && document.readyState === 'complete'")
         ok('英語版から日本語版へ戻れる（選択も日本語に）', await page.evaluate("document.documentElement.lang") == 'ja', page.url)
+        st = await page.evaluate("[location.search, JSON.parse(localStorage.getItem('kantan-henkan.lang'))]")
+        ok('言語リンクの ?lang=ja は移動先で保存してから URL から外す', st == ['', 'ja'], st)
+        # JS の読み込み前にリンクを押した場合と同じ：英語を保存した状態で ?lang=ja 付きの日本語版を開いても英語版へ戻さない
+        await page.evaluate("localStorage.setItem('kantan-henkan.lang', JSON.stringify('en'))")
+        await page.goto(URL + '?lang=ja')
+        await page.wait_for_function("document.documentElement.hasAttribute('data-ready')")
+        st = await page.evaluate("[location.pathname, document.documentElement.lang, JSON.parse(localStorage.getItem('kantan-henkan.lang'))]")
+        ok('?lang=ja 付きなら、英語を保存していても日本語版のまま（選択も日本語に）', st == ['/', 'ja', 'ja'], st)
         await page.goto(URL + 'en/trim.html')
         await page.wait_for_function("document.documentElement.hasAttribute('data-ready')")   # 起動処理が終わるまで（移るならその前に移る）
         tl = await page.evaluate("[location.pathname, document.documentElement.lang, document.getElementById('langLink').getAttribute('href')]")
-        ok('日本語を選んでいても、英語版の URL を直接開いたら英語版のまま（共有リンク）', tl[0].endswith('/en/trim.html') and tl[1] == 'en' and tl[2] == '../trim.html', tl)
+        ok('日本語を選んでいても、英語版の URL を直接開いたら英語版のまま（共有リンク）', tl[0].endswith('/en/trim.html') and tl[1] == 'en' and tl[2] == '../trim.html?lang=ja', tl)
         await page.goto(URL + 'en/')
         await page.wait_for_function("document.documentElement.hasAttribute('data-ready')")   # 起動処理が終わるまで（移るならその前に移る）
         ok('日本語を選んでいても /en/ は英語版のまま', await page.evaluate("location.pathname.endsWith('/en/') && document.documentElement.lang === 'en'"))
@@ -582,7 +705,7 @@ async def main():
         await p2.goto(URL + 'index.html')
         await p2.wait_for_selector('.lang-suggest')
         sug = await p2.evaluate("[document.documentElement.lang, document.querySelector('.lang-suggest a').textContent, document.querySelector('.lang-suggest a').getAttribute('href')]")
-        ok('英語ブラウザ：日本語版に英語版の案内を出す', sug[:2] == ['ja', 'Open the English version'] and sug[2].endswith('/en/'), sug)
+        ok('英語ブラウザ：日本語版に英語版の案内を出す', sug[:2] == ['ja', 'Open the English version'] and sug[2].endswith('/en/?lang=en'), sug)
         await p2.click('.lang-suggest button')
         await p2.reload()
         await p2.wait_for_selector('#quickList .card', state='attached')

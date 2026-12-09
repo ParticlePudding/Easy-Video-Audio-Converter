@@ -75,7 +75,12 @@ export async function fastConvert(file, plan, hooks = {}) {
     const limit = Number(plan.longEdge) || Infinity;
     const scale = Math.min(1, limit / Math.max(dw, dh));
     const width = even(dw * scale), height = even(dh * scale);
-    const fps = Number(plan.vfps) || undefined;
+    // フレームレートは上限として扱い、元のほうが低ければ上げない（ffmpeg.wasm 側と同じ）
+    let fps = Number(plan.vfps) || undefined;
+    if (fps) {
+      const src = await track.computePacketStats(120).then((st) => st.averagePacketRate, () => 0);
+      if (src > 0 && Number.isFinite(src) && src <= fps + 0.01) fps = undefined;
+    }
 
     const output = new mb.Output({
       format: new mb.Mp4OutputFormat({ fastStart: 'in-memory' }),

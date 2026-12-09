@@ -40,6 +40,7 @@
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText" data-i18n="engine.loading">Loading engine…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
+        <button type="button" id="engineRetry" class="ghost small engine-retry" data-icon="rotate-ccw" data-i18n="engine.retry" hidden>Retry</button>
       </div>
     </div>
   </header>
@@ -106,7 +107,7 @@
             </select>
             <span class="hint" data-i18n="opt.long.hint">Height for vertical videos. Never upscales</span>
           </label>
-          <label class="field" data-for="vfps"><span data-i18n="opt.vfps">Frame rate</span>
+          <label class="field" data-for="vfps"><span data-i18n="opt.vfps">Frame rate (max)</span>
             <select id="optVfps">
               <option value="" data-i18n="vfps.orig">Original</option>
               <option value="60">60 fps</option>
@@ -211,6 +212,7 @@
         <button id="runBtn" class="primary" data-icon="play" data-i18n="btn.run" disabled>Convert</button>
         <button id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">Cancel</button>
       </div>
+      <p id="srStatus" class="sr-only" role="status"></p>
     </section>
 
     <section class="panel">
@@ -229,7 +231,7 @@
   <footer class="foot">
     <p data-i18n="foot.1">All conversion happens inside your browser; your files are never sent anywhere. Very large files (roughly over 1–2 GB) may fail partway through.</p>
     <p data-i18n-html="foot.2_html">Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>. The bundled ffmpeg-core is licensed under GPL-2.0-or-later (<a href="../THIRD_PARTY_NOTICES.txt">notices</a>).</p>
-    <p class="lang-foot"><a id="langLink" class="lang-link" data-icon="languages" href="../" hreflang="ja" lang="ja" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="日本語に切り替え">日本語</a></p>
+    <p class="lang-foot"><a id="langLink" class="lang-link" data-icon="languages" href="../?lang=ja" hreflang="ja" lang="ja" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="日本語に切り替え">日本語</a></p>
   </footer>
 
   <script type="module" src="../app.js"></script>

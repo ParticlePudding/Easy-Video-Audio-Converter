@@ -19,6 +19,9 @@ const allowed = [
   "-i {in} -vf 'drawbox=x=10:y=10:w=100:h=100:color=red' {out}",
   '-i {in} -map 0:v:0 -map 0:a:0? -c copy -movflags +faststart {out}',
   '-i {in} -vf "fps=10,scale=480:-1:flags=lanczos" {out}',
+  '-i {in} -c:v libx264 -b:v 1M -metadata:s:a:0 language=jpn {out}',
+  '-i {in} -benchmark -c copy {out}',
+  '-i {in} -noautoscale -c copy {out}',
 ];
 for (const a of allowed) {
   const r = checkCustomArgs(a);
@@ -47,6 +50,11 @@ const rejected = [
   ['{in} {out}', 'arg.extraOutput'],
   ['-i {in} -metadata title={out}x {out}', 'arg.standalone'],
   ['-i {in} -c:v {out}', 'arg.noValue'],
+  // 値を取らないオプションの後ろに置いたファイル名も、追加の出力になる
+  ['-i {in} -benchmark /tmp/extra.mp4 {out}', 'arg.extraOutput'],
+  ['-i {in} -noautoscale extra.mp4 {out}', 'arg.extraOutput'],
+  // 値を取るか分からないオプションは使えない（値を出力ファイルとみなされることがある）
+  ['-i {in} -some_unknown_flag extra.mp4 {out}', 'arg.unknownOpt'],
   // 危険なフォーマット（複数出力・ほかのファイルやデバイスを開くもの）
   ['-i {in} -f tee "[f=mp4]a.mp4|[f=mp4]b.mp4" {out}', 'arg.format'],
   ['-i {in} -f segment {out}', 'arg.format'],

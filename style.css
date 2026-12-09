@@ -98,6 +98,7 @@ h1 { margin: 0; font-size: 1.6rem; }
 .engine-bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; overflow: hidden; }
 .engine-bar > div { height: 100%; width: 0; transition: width .2s; }
 .engine[data-state="ready"] .engine-bar, .engine[data-state="idle"] .engine-bar { display: none; }
+.engine-retry { grid-column: 1 / -1; justify-self: start; }
 
 .layout {
   max-width: 1180px; margin: 0 auto; padding: 12px 20px 24px;
@@ -286,6 +287,8 @@ a.navlink { text-decoration: none;
 
 /* ---- トリミング ---- */
 .trim-editor[hidden], .drop[hidden], .trim-stage video[hidden], .frame-only[hidden] { display: none !important; }
+/* 画面には出さず、スクリーンリーダーにだけ読ませる */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .trim-top { padding: 10px 20px 6px; }
 .trim-top .logo { font-size: 17px; padding-left: 0; }
 .trim-top h1 { font-size: 1.2rem; }

@@ -40,6 +40,7 @@
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText" data-i18n="engine.loading">エンジンを読み込み中…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
+        <button type="button" id="engineRetry" class="ghost small engine-retry" data-icon="rotate-ccw" data-i18n="engine.retry" hidden>再読み込み</button>
       </div>
     </div>
   </header>
@@ -106,7 +107,7 @@
             </select>
             <span class="hint" data-i18n="opt.long.hint">縦長の動画では高さ。元より大きくはしません</span>
           </label>
-          <label class="field" data-for="vfps"><span data-i18n="opt.vfps">フレームレート</span>
+          <label class="field" data-for="vfps"><span data-i18n="opt.vfps">フレームレート（上限）</span>
             <select id="optVfps">
               <option value="" data-i18n="vfps.orig">元のまま</option>
               <option value="60">60 fps</option>
@@ -211,6 +212,7 @@
         <button id="runBtn" class="primary" data-icon="play" data-i18n="btn.run" disabled>変換する</button>
         <button id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">中止</button>
       </div>
+      <p id="srStatus" class="sr-only" role="status"></p>
     </section>
 
     <section class="panel">
@@ -229,7 +231,7 @@
   <footer class="foot">
     <p data-i18n="foot.1">変換はすべてお使いのブラウザの中で行われ、ファイルが外部に送信されることはありません。とても大きなファイル（目安 1〜2GB 超）は途中で失敗することがあります。</p>
     <p data-i18n-html="foot.2_html">Powered by <a href="https://github.com/ffmpegwasm/ffmpeg.wasm" rel="noopener noreferrer">ffmpeg.wasm</a> / <a href="https://ffmpeg.org/" rel="noopener noreferrer">FFmpeg</a>。同梱の ffmpeg-core は GPL-2.0-or-later です（<a href="THIRD_PARTY_NOTICES.txt">ライセンス表記</a>）。</p>
-    <p class="lang-foot"><a id="langLink" class="lang-link" data-icon="languages" href="en/" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a></p>
+    <p class="lang-foot"><a id="langLink" class="lang-link" data-icon="languages" href="en/?lang=en" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a></p>
   </footer>
 
   <script type="module" src="app.js"></script>

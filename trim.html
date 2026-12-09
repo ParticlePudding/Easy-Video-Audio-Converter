@@ -15,6 +15,7 @@
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%235b4bd6'/><path d='M11 9l12 7-12 7z' fill='white'/></svg>">
   <link rel="stylesheet" href="style.css">
   <script src="theme.js"></script>
+  <script src="lang-redirect.js"></script>
 </head>
 <body class="trim-page">
   <header class="top trim-top">
@@ -36,6 +37,7 @@
       <div id="engine" class="engine" data-state="idle">
         <span class="dot"></span><span id="engineText"></span>
         <div class="engine-bar"><div id="engineBar"></div></div>
+        <button type="button" id="engineRetry" class="ghost small engine-retry" data-icon="rotate-ccw" data-i18n="engine.retry" hidden>再読み込み</button>
       </div>
     </div>
   </header>
@@ -103,7 +105,8 @@
               <button type="button" id="exportBtn" class="primary" data-icon="download" data-i18n="trim.export">書き出す</button>
               <button type="button" id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">中止</button>
             </div>
-            <div id="exportStatus" class="trim-status" aria-live="polite"></div>
+            <div id="exportStatus" class="trim-status"></div>
+            <p id="srStatus" class="sr-only" role="status"></p>
           </div>
         </div>
       </aside>
@@ -191,7 +194,7 @@
         </div>
       </div>
     </div>
-    <p class="trim-foot"><a href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a><a id="langLink" class="lang-link" data-icon="languages" href="en/trim.html" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a></p>
+    <p class="trim-foot"><a href="THIRD_PARTY_NOTICES.txt" data-i18n="trim.license">ライセンス表記</a><a id="langLink" class="lang-link" data-icon="languages" href="en/trim.html?lang=en" hreflang="en" lang="en" data-i18n="lang.switch" data-i18n-title="lang.switchTitle" title="Switch to English">English</a></p>
   </main>
 
   <script type="module" src="trim.js"></script>

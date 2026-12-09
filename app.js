@@ -3,8 +3,8 @@ import { t, initLanguage, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
 import { splitArgs, checkCustomArgs, CONTROL_CHARS_G } from './custom-args.js';
 import { store, extOf, baseName, fmtSize, VIDEO_EXTS, AUDIO_EXTS } from './common.js';
-import { LOCAL_ONLY, getCoreURLs } from './engine.js';
-import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
+import { LOCAL_ONLY, getCoreURLs, loadFFmpeg } from './engine.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey } from './memory.js';
 
 // '@キー' は表示時に翻訳する
 const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
@@ -16,7 +16,9 @@ const EXPORT_FORMAT = 'kantan-henkan-presets';
 // プリセット定義
 //   opts:     表示するオプション欄（trim / scale / crf / fps / abr / mute / target / custom）
 //   defaults: 選択時にオプション欄へ入れる値
-//   args(o, info): 入力指定の後ろに付ける ffmpeg 引数（info.duration は needsDuration のとき）
+//   args(o, info): 入力指定の後ろに付ける ffmpeg 引数
+//     info は needsDuration（長さが必須）・needsProbe（映像・音声の有無などを使う）・video のときに入る。
+//     info.duration は長さが分かったときだけ（ブラウザで録画した WebM などは長さが書かれていない）
 // ---------------------------------------------------------------------------
 const vf = (filters) => (filters.length ? ['-vf', filters.join(',')] : []);
 const widthFilter = (o) => (o.width ? [`scale=${o.width}:-2`] : []);
@@ -29,7 +31,11 @@ const x264 = (crf) => ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(
 // よく使う動画プリセットの解像度・フレームレート（未指定なら元のまま。偶数サイズ化は必ず入れる）
 const LONG_EDGES = ['3840', '2560', '1920', '1280', '960', '854', '640'];
 const VFPS_VALUES = ['60', '30', '24', '15'];
-const videoFilters = (o) => [...(o.vfps ? [`fps=${o.vfps}`] : []), o.longEdge ? fitBox(o.longEdge) : EVEN];
+// 静止画・アニメーション画像の拡張子（映像がないと作れない）
+const IMAGE_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'];
+// フレームレートは「上限」として扱い、元のほうが低ければ上げない（24fps を 30fps にするとカクつき、サイズも増える）
+const needFps = (o, info) => !!o.vfps && !(info?.fps > 0 && info.fps <= Number(o.vfps) + 0.01);
+const videoFilters = (o, info) => [...(needFps(o, info) ? [`fps=${o.vfps}`] : []), o.longEdge ? fitBox(o.longEdge) : EVEN];
 
 // --- よく使う（一般向け） ---------------------------------------------------
 const QUICK = [
@@ -37,13 +43,13 @@ const QUICK = [
     id: 'q-mp4', icon: 'film', label: '@q-mp4.label', desc: '@q-mp4.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '', vfps: '', crf: '23', abr: '160k', mute: false }, fast: true,
-    args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
+    args: (o, info) => ['-vf', videoFilters(o, info).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
     id: 'q-light', icon: 'feather', label: '@q-light.label', desc: '@q-light.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '1280', vfps: '', crf: '28', abr: '96k', mute: false }, fast: true,
-    args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
+    args: (o, info) => ['-vf', videoFilters(o, info).join(','), ...x264(o.crf), ...audio(o), '-movflags', '+faststart'],
   },
   {
     id: 'q-size', icon: 'package', label: '@q-size.label', desc: '@q-size.desc', video: true,
@@ -59,7 +65,7 @@ const QUICK = [
       // 解像度「自動」はビットレートに見合う大きさにする
       const longEdge = o.longEdge === 'auto' ? String(vK < 300 ? 640 : vK < 700 ? 854 : vK < 1800 ? 1280 : 1920) : o.longEdge;
       return [
-        '-vf', videoFilters({ ...o, longEdge }).join(','),
+        '-vf', videoFilters({ ...o, longEdge }, info).join(','),
         '-c:v', 'libx264', '-preset', 'veryfast', '-b:v', `${vK}k`, '-maxrate', `${vK}k`, '-bufsize', `${vK * 2}k`,
         '-pix_fmt', 'yuv420p', ...(noAudio ? ['-an'] : ['-c:a', 'aac', '-b:a', `${aK}k`]), '-movflags', '+faststart',
       ];
@@ -69,7 +75,7 @@ const QUICK = [
     id: 'q-sns', icon: 'smartphone', label: '@q-sns.label', desc: '@q-sns.desc', video: true,
     ext: 'mp4', mime: 'video/mp4', opts: ['trim', 'long', 'vfps', 'crf', 'abr', 'mute'],
     defaults: { longEdge: '1920', vfps: '30', crf: '23', abr: '128k', mute: false, stripMeta: true }, fast: { sampleRate: 44100 },
-    args: (o) => ['-vf', videoFilters(o).join(','), ...x264(o.crf), '-profile:v', 'high',
+    args: (o, info) => ['-vf', videoFilters(o, info).join(','), ...x264(o.crf), '-profile:v', 'high',
       ...(o.mute ? ['-an'] : ['-c:a', 'aac', '-b:a', o.abr, '-ar', '44100']), '-movflags', '+faststart'],
   },
   {
@@ -101,7 +107,8 @@ const VOLUME_FILTERS = { keep: [], norm: ['loudnorm=I=-16:TP=-1.5:LRA=11'], up: 
 
 const ADJUST = {
   id: 'q-adjust', icon: 'sliders-horizontal', label: '@q-adjust.label', desc: '@q-adjust.desc',
-  ext: null, mime: '', opts: ['trim', 'adjust', 'crf', 'abr'], needsDuration: true,
+  // 長さは使わない（長さの書かれていない WebM も変換できるように needsDuration にはしない）
+  ext: null, mime: '', opts: ['trim', 'adjust', 'crf', 'abr'], needsProbe: true,
   defaults: { crf: '23', abr: '192k' },
   // 速度を変えると出力の長さが変わるので、範囲（-t）は入力側で切る
   inputTrim: true,
@@ -164,6 +171,7 @@ const SPLIT = {
       if (n > MAX_PARTS) throw new LocalizedError('err.tooManyParts', { max: MAX_PARTS });
       times = Array.from({ length: Math.max(0, n - 1) }, (_, k) => Number((len * (k + 1)).toFixed(3)));
     }
+    info.parts = times.length + 1;   // 予定の個数（少なくなったら案内する）
     // 区切り位置を明示（-segment_time より誤差が溜まらない）
     const at = times.length ? ['-segment_times', times.join(',')] : ['-segment_time', String(Math.ceil(total) + 1)];
     const seg = ['-f', 'segment', '-reset_timestamps', '1', ...at];
@@ -261,14 +269,14 @@ const byId = (id) => (typeof id === 'string' && own(PRESET_INDEX, id) ? PRESET_I
 // ---------------------------------------------------------------------------
 const $ = (id) => document.getElementById(id);
 const el = {
-  engine: $('engine'), engineText: $('engineText'), engineBar: $('engineBar'),
+  engine: $('engine'), engineText: $('engineText'), engineRetry: $('engineRetry'), engineBar: $('engineBar'),
   drop: $('drop'), fileInput: $('fileInput'),
   tabs: document.querySelectorAll('.tab'), quick: $('quickList'), formats: $('formatList'),
   my: $('myList'), myEmpty: $('myEmpty'), selected: $('selectedName'),
   save: $('saveMyBtn'), exportBtn: $('exportBtn'), importBtn: $('importBtn'), importInput: $('importInput'),
   crfOut: $('crfOut'),
   fast: $('optFast'),
-  run: $('runBtn'), cancel: $('cancelBtn'), clear: $('clearBtn'), queue: $('queue'), log: $('log'),
+  run: $('runBtn'), cancel: $('cancelBtn'), srStatus: $('srStatus'), clear: $('clearBtn'), queue: $('queue'), log: $('log'),
 };
 // オプション欄（キー → input 要素）
 const FIELDS = {
@@ -287,6 +295,13 @@ for (const [k, input] of Object.entries(FIELDS)) {
 // 保存（localStorage）
 // ---------------------------------------------------------------------------
 
+// オプション欄の表示名（エラーの案内で内部のキー名を見せないため）
+const FIELD_LABEL_KEYS = { longEdge: 'opt.long', imgQuality: 'opt.imgq', custom: 'custom.label' };
+function fieldLabel(k) {
+  const key = FIELD_LABEL_KEYS[k] || `opt.${k}`;
+  const label = t(key);
+  return label === key ? k : label;
+}
 function getFieldValues() {
   const v = {};
   for (const [k, input] of Object.entries(FIELDS)) v[k] = input.type === 'checkbox' ? input.checked : input.value;
@@ -538,7 +553,7 @@ el.save.addEventListener('click', () => {
     if (v !== undefined) options[k] = v;
     else if (p.opts.includes(k) || (k === 'customExt' && p.id === 'custom')) bad.push(k);
   }
-  if (bad.length) { alert(t('my.badValues', { keys: bad.join(', ') })); return; }
+  if (bad.length) { alert(t('my.badValues', { keys: bad.map(fieldLabel).join(t('list.sep')) })); return; }
   const previous = clone(myPresets);
   const existing = myPresets.find((m) => m.name === trimmed);
   if (existing) {
@@ -597,6 +612,7 @@ el.importInput.addEventListener('change', async () => {
       if (customs.length > 10) lines.push(t('import.moreItems', { n: customs.length - 10 }));
       const ok = confirm(t('import.customConfirm', { n: customs.length, lines: lines.join('\n') }));
       if (!ok) return;
+      for (const m of customs) trustedCustom.add(m.options.custom);
     }
 
     const previous = clone(myPresets);
@@ -629,6 +645,7 @@ let logCapture = null;
 
 function setEngine(state, key, ratio, vars = {}) {
   el.engine.dataset.state = state;
+  el.engineRetry.hidden = state !== 'error';
   el.engineText.textContent = t(key, vars);
   // 未読込の短い表示には、詳しい説明をツールチップで添える
   el.engine.title = key.endsWith('ngineIdle') || key === 'engine.idle' ? t(`${key}Long`) : '';
@@ -655,7 +672,7 @@ function loadEngine() {
     const ff = new FFmpeg();
     ff.on('log', ({ message }) => { logCapture?.push(message); appendLog(message); });
     ff.on('progress', ({ progress, time }) => currentProgress?.(progress, time));
-    await ff.load(urls);
+    await loadFFmpeg(ff, urls);
     ffmpeg = ff;
     setEngine('ready', 'engine.ready', 1);
     return ff;
@@ -665,6 +682,8 @@ function loadEngine() {
   }).finally(() => { loading = null; updateRunButton(); });
   return loading;
 }
+// 読み込みに失敗したら、ページを開き直さずにやり直せるようにする
+el.engineRetry.addEventListener('click', () => { loadEngine().catch(() => {}); });
 
 // ---------------------------------------------------------------------------
 // ログ
@@ -777,11 +796,14 @@ function i18nButton(key, onClick, tag = 'button') {
 // status: 翻訳キー（vars で差し込み）。エラーは e を渡すと LocalizedError ならキーで、それ以外は原文で表示
 function setJob(job, state, key, vars, ratio, error) {
   job.state = state;
-  job.status = error && !(error instanceof LocalizedError) ? { text: error.message || String(error) }
+  // 想定外のエラー（ライブラリの英語のメッセージなど）は、画面の言語の文に「詳細」として添える
+  job.status = error && !(error instanceof LocalizedError) ? { key: 'err.unexpected', vars: { msg: error.message || String(error) } }
     : error ? { key: error.key, vars: error.vars } : { key, vars: vars || {} };
   job.li.dataset.state = state;
   renderJobStatus(job);
   if (ratio != null) job.li.querySelector('.job-bar > div').style.width = `${Math.round(ratio * 100)}%`;
+  // 完了・失敗・中止だけをスクリーンリーダーに読ませる（進捗の数字は読ませない）
+  if (state === 'done' || state === 'error') el.srStatus.textContent = `${job.file.name}: ${job.li.querySelector('.job-status').textContent}`;
 }
 function renderJobWarn(job) {
   if (job.warnEl) job.warnEl.textContent = t('mem.fileWarn', { limit: formatLimit(fileSizeLimit()) });
@@ -1087,10 +1109,12 @@ async function probeInfo(ff, inPath) {
   const duration = m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null;
   // MP3 のジャケット画像など（attached pic）は映像として数えない
   const lines = text.split('\n');
-  const hasVideo = lines.some((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
+  const videoLine = lines.find((l) => /Stream #\d+:\d+.*: Video:/.test(l) && !/attached pic/.test(l));
   const audioLine = lines.find((l) => /Stream #\d+:\d+.*: Audio:/.test(l));
   const sampleRate = Number(audioLine?.match(/(\d+) Hz/)?.[1]) || null;
-  return { duration, hasVideo, hasAudio: !!audioLine, sampleRate };
+  // 平均フレームレート（fps）。書かれていなければ公称（tbr）
+  const fps = Number(videoLine?.match(/([\d.]+) fps/)?.[1]) || Number(videoLine?.match(/([\d.]+) tbr/)?.[1]) || null;
+  return { duration, hasVideo: !!videoLine, hasAudio: !!audioLine, sampleRate, fps };
 }
 
 // ---------------------------------------------------------------------------
@@ -1160,15 +1184,16 @@ async function runJob(job, p, o) {
   setJob(job, 'running', 'job.preparing', {}, 0);
 
   // WORKERFS でマウントすると、ファイル全体を wasm メモリへコピーせずに読める
-  // 実行前のルート直下を記録しておき、実行後に増えたファイルを消す（MEMFS にゴミを残さない）
-  const before = new Set((await ff.listDir('/').catch(() => [])).map((e) => e.name));
+  // 実行前のファイルを記録しておき、実行後に増えたファイルを消す（MEMFS にゴミを残さない）
+  // ※ カスタム引数のフィルタ（metadata=file= など）が /tmp などに書いたファイルも消せるよう、下の階層まで見る
+  const before = new Set(await listAllFiles(ff));
   await ff.createDir(mountDir);
   await ff.mount('WORKERFS', { files: [job.file] }, mountDir);
   const t0 = performance.now();
 
   try {
     const info = {};
-    if (p.needsDuration || p.video) {
+    if (p.needsDuration || p.needsProbe || p.video) {
       const probe = await probeInfo(ff, inPath);
       // 映像を作るプリセットに、映像のないファイル（音声だけ、ジャケット画像付きの MP3 など）が来たら案内する
       if (p.video && !probe.hasVideo) throw new LocalizedError('err.noVideo');
@@ -1182,6 +1207,7 @@ async function runJob(job, p, o) {
       info.hasVideo = probe.hasVideo;
       info.hasAudio = probe.hasAudio;
       info.sampleRate = probe.sampleRate;
+      info.fps = probe.fps;
     }
     if (p.outExt) ext = p.outExt(o, info, job.file.name);
     if (p.multi) {
@@ -1224,16 +1250,17 @@ async function runJob(job, p, o) {
     if (cancelled) throw new LocalizedError('job.cancelled');
     const runLog = logBuf.slice(Math.max(0, logMark - 200));
     if (code !== 0) {
-      const key = ffmpegErrorKey(runLog);
+      const key = ffmpegErrorKey(runLog, { visual: p.video || IMAGE_EXTS.includes(p.ffExt || ext) });
       throw key ? new LocalizedError(key) : new LocalizedError('err.ffmpeg', { code });
     }
-    // 開始位置が長さを超えた場合など、成功扱いでも中身が空のことがある
-    if (wroteNothing(runLog)) throw new LocalizedError('err.empty');
     if (p.multi) {
-      await collectParts(ff, job, ext, t0, p.id === 'q-split' && o.splitBy === 'count' && !o.splitExact ? o.splitCount : null);
+      // 再エンコードなしの分割は、指定より少ない個数になることがある（キーフレームでしか区切れない）
+      await collectParts(ff, job, ext, t0, p.id === 'q-split' && !o.splitExact ? info.parts : null);
       return;
     }
-    const data = await ff.readFile(outPath);
+    // 開始位置が長さを超えた場合など、成功扱いでも中身が空のことがある（ログの集計は KB に丸められるので実サイズで見る）
+    const data = await ff.readFile(outPath).catch(() => null);
+    if (!data?.length) throw new LocalizedError('err.empty');
     const mime = p.mime || MIME_BY_EXT[ext] || 'application/octet-stream';
     let blob = new Blob([data.buffer], { type: p.ffExt ? `image/${p.ffExt}` : mime });
     if (p.post) blob = await p.post(blob);
@@ -1248,11 +1275,27 @@ async function runJob(job, p, o) {
       if (outPath && !p.multi) await ff.deleteFile(outPath).catch(() => {});
       await ff.unmount(mountDir).catch(() => {});
       await ff.deleteDir(mountDir).catch(() => {});
-      for (const e of await ff.listDir('/').catch(() => [])) {
-        if (!e.isDir && !before.has(e.name)) await ff.deleteFile(`/${e.name}`).catch(() => {});
+      for (const path of await listAllFiles(ff)) {
+        if (!before.has(path)) await ff.deleteFile(path).catch(() => {});
       }
     }
   }
+}
+
+// このページで利用者が入力した・確認したカスタム引数（保存領域から読んだだけのものは含めない）
+// （HTML に書かれた初期値は信頼する）
+const trustedCustom = new Set([FIELDS.custom.defaultValue]);
+FIELDS.custom.addEventListener('input', () => trustedCustom.add(FIELDS.custom.value));
+
+// MEMFS にあるファイルの一覧（/dev・/proc と、入力のマウント先 /in{id} は見ない）
+async function listAllFiles(ff, dir = '/', depth = 0, out = []) {
+  for (const e of await ff.listDir(dir).catch(() => [])) {
+    if (e.name === '.' || e.name === '..') continue;
+    const path = dir === '/' ? `/${e.name}` : `${dir}/${e.name}`;
+    if (!e.isDir) out.push(path);
+    else if (depth < 4 && !/^\/(dev|proc|in\d+)$/.test(path)) await listAllFiles(ff, path, depth + 1, out);
+  }
+  return out;
 }
 
 // 分割の出力（/out{id}_000.ext …）を読み出して一覧表示する
@@ -1272,8 +1315,12 @@ async function collectParts(ff, job, ext, t0, requested) {
       blob, crc: crc32(data), url: URL.createObjectURL(blob),
     });
   }
-  job.outputs = outputs;
   const total = outputs.reduce((s, f) => s + f.blob.size, 0);
+  if (!total) {
+    for (const f of outputs) URL.revokeObjectURL(f.url);
+    throw new LocalizedError('err.empty');
+  }
+  job.outputs = outputs;
   const sec = ((performance.now() - t0) / 1000).toFixed(1);
   // 再エンコードなしの分割はキーフレームでしか区切れないため、指定より少なくなることがある
   if (requested && outputs.length < requested) setJob(job, 'done', 'job.partsFewer', { n: outputs.length, req: requested, size: fmtSize(total), sec }, 1);
@@ -1348,9 +1395,18 @@ el.run.addEventListener('click', async () => {
   let o;
   try { o = readOptions(); } catch (e) { alert(e.message); return; }
   const p = byId(selection.preset);
+  // 保存済みのカスタム引数は、このページで初めて実行する前に中身を見せて確認する
+  // （GitHub Pages では同じユーザーのほかのページとブラウザの保存領域を共有するため、そこから書き換えられていないか）
+  if (p.id === 'custom' && !trustedCustom.has(o.custom)) {
+    if (!confirm(t('custom.runConfirm', { args: o.custom }))) return;
+    trustedCustom.add(o.custom);
+  }
   running = true;
   cancelled = false;
   updateRunButton();
+  // 実行中は「変換する」が押せなくなるので、キーボードのフォーカスを「中止」へ移す（終わったら戻す）
+  const hadFocus = document.activeElement === el.run;
+  if (hadFocus) el.cancel.focus();
   for (const job of jobs.filter((j) => j.state === 'pending')) {
     if (cancelled) break;
     // 実行中に「削除」や「一覧をクリア」で消されたものは飛ばす
@@ -1381,6 +1437,9 @@ el.run.addEventListener('click', async () => {
     }
   }
   updateRunButton();
+  if (hadFocus && (document.activeElement === el.cancel || document.activeElement === document.body)) {
+    (el.run.disabled ? el.drop : el.run).focus();
+  }
 });
 
 el.cancel.addEventListener('click', () => {

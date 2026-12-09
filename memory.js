@@ -50,22 +50,17 @@ export function isOutOfMemory(...texts) {
 }
 
 // よくある ffmpeg の失敗を、分かりやすいメッセージのキーに変換する（該当なしなら null）
-export function ffmpegErrorKey(log) {
+// visual: 映像や画像を作る出力か（自動選択で何も選ばれなかったとき、足りないのは映像と判断する）
+// ※ ログには入力ストリームの一覧（"Stream #0:0: Audio: …"）が必ず含まれるので、ログ全体の単語では判定せず、
+//   エラー行に書かれたストリーム指定（'0:v:0' / '0:a:0' など）から判定する
+export function ffmpegErrorKey(log, { visual = false } = {}) {
   const s = String(log || '');
   if (OOM_RE.test(s)) return 'err.oom';
-  if (/Output file (?:#\d+ )?does not contain any stream|matches no streams|Stream map '0:a' matches no streams/i.test(s)) {
-    return /0:a|Audio|audio/i.test(s) ? 'err.noAudio' : 'err.noStream';
-  }
+  const spec = s.match(/Stream (?:map|specifier) '(?:\d*:)?([vVa])\b[^']*'[^\n]*matches no streams/);
+  if (spec) return spec[1] === 'a' ? 'err.noAudio' : 'err.noVideo';
+  if (/Output file (?:#\d+ )?does not contain any stream|matches no streams/i.test(s)) return visual ? 'err.noVideo' : 'err.noStream';
   if (/Output file is empty, nothing was encoded/i.test(s)) return 'err.empty';
   if (/not divisible by 2/i.test(s)) return 'err.oddSize';
   if (/Invalid data found when processing input|could not find codec parameters|moov atom not found/i.test(s)) return 'err.badInput';
   return null;
-}
-
-// ffmpeg の最後の集計行（"video:0kB audio:0kB ..."）から、何も書き出されなかったかを判定する
-export function wroteNothing(log) {
-  const all = [...String(log || '').matchAll(/video:\s*(\d+)\w*B\s+audio:\s*(\d+)\w*B/g)];
-  if (!all.length) return /Output file is empty, nothing was encoded/i.test(String(log || ''));
-  const last = all[all.length - 1];
-  return Number(last[1]) === 0 && Number(last[2]) === 0;
 }

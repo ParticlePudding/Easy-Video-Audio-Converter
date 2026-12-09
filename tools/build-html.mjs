@@ -105,7 +105,8 @@ function build(src, file, lang) {
     });
 
   // 言語の切り替えリンク（フッター）
-  const altHref = lang === 'ja' ? `en/${page.path}` : `../${page.path}`;
+  // ?lang= を付けて、移動先の lang-redirect.js が選んだ言語を保存する（JS の読み込み前に押しても効くように）
+  const altHref = `${lang === 'ja' ? 'en/' : '../'}${page.path}?lang=${other}`;
   h = h.replace(/<a id="langLink"[^>]*>/g, (tag) => {
     tag = setAttr(tag, 'href', altHref);
     tag = setAttr(tag, 'hreflang', other);
