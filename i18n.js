@@ -13,7 +13,7 @@ const DICT = {
     'app.tagline': '動画・音声・画像の形式を無料で変換。ファイルはパソコンの外に送信されません',
     'lang.switch': 'English',
     'lang.switchTitle': 'Switch to English',
-    'theme.toggle': 'ライト／ダークを切り替え',
+    'theme.toggle': 'ダークモード',
     'lang.suggest': '日本語版もあります。',
     'lang.suggestLink': '日本語で表示',
     'lang.suggestClose': '閉じる',
@@ -342,7 +342,7 @@ const DICT = {
     'app.tagline': 'Convert video, audio and image formats for free. Your files never leave your computer.',
     'lang.switch': '日本語',
     'lang.switchTitle': '日本語に切り替え',
-    'theme.toggle': 'Switch between light and dark',
+    'theme.toggle': 'Dark mode',
     'lang.suggest': 'This tool is also available in English.',
     'lang.suggestLink': 'Open the English version',
     'lang.suggestClose': 'Close',
@@ -653,7 +653,7 @@ const DICT = {
 
 // 表示言語は HTML ごとに固定（日本語版はルート、英語版は en/ に置く。tools/build-html.mjs が生成）
 const pageLang = typeof document !== 'undefined' && LANGS.includes(document.documentElement.lang) ? document.documentElement.lang : 'ja';
-let current = pageLang;
+const current = pageLang;
 
 // ブラウザの言語設定から、合いそうな言語を選ぶ（日本語以外は英語）
 export function detectLang() {
@@ -664,8 +664,6 @@ export function detectLang() {
   }
   return 'en';
 }
-
-export function getLang() { return current; }
 
 // 辞書の検査用（tools/build-html.mjs）：言語ごとのキーの一覧
 export function dictKeys(lang) { return Object.keys(DICT[lang] || {}); }

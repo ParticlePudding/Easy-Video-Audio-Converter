@@ -36,7 +36,7 @@
     </div>
     <div class="top-right">
       <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">Trim</a>
-      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="Switch between light and dark"></button>
+      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="Dark mode"></button>
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText" data-i18n="engine.loading">Loading engine…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -49,7 +49,7 @@
   <main class="layout">
     <section class="panel">
       <h2><span class="step">1</span><span data-i18n="step1">Choose files</span></h2>
-      <label id="drop" class="drop" tabindex="0">
+      <label id="drop" class="drop" tabindex="0" role="button">
         <input id="fileInput" type="file" multiple hidden>
         <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
         <span class="drop-main" data-i18n="drop.main">Drop files here, or click to choose</span>
@@ -58,17 +58,17 @@
 
       <h2><span class="step">2</span><span data-i18n="step2">Convert to</span></h2>
       <div class="tabs" role="tablist">
-        <button type="button" class="tab" role="tab" data-tab="quick" data-icon="star" data-i18n="tab.quick">Common tasks</button>
-        <button type="button" class="tab" role="tab" data-tab="format" data-icon="list-video" data-i18n="tab.format">By format</button>
-        <button type="button" class="tab" role="tab" data-tab="my" data-icon="bookmark" data-i18n="tab.my">My presets</button>
+        <button type="button" class="tab" role="tab" id="tab-quick" aria-controls="panel-quick" data-tab="quick" data-icon="star" data-i18n="tab.quick">Common tasks</button>
+        <button type="button" class="tab" role="tab" id="tab-format" aria-controls="panel-format" data-tab="format" data-icon="list-video" data-i18n="tab.format">By format</button>
+        <button type="button" class="tab" role="tab" id="tab-my" aria-controls="panel-my" data-tab="my" data-icon="bookmark" data-i18n="tab.my">My presets</button>
       </div>
-      <div class="tab-panel" data-tab="quick">
+      <div class="tab-panel" id="panel-quick" role="tabpanel" aria-labelledby="tab-quick" data-tab="quick">
         <div id="quickList" class="cards" role="radiogroup"></div>
       </div>
-      <div class="tab-panel" data-tab="format" hidden>
+      <div class="tab-panel" id="panel-format" role="tabpanel" aria-labelledby="tab-format" data-tab="format" hidden>
         <div id="formatList" class="presets" role="radiogroup"></div>
       </div>
-      <div class="tab-panel" data-tab="my" hidden>
+      <div class="tab-panel" id="panel-my" role="tabpanel" aria-labelledby="tab-my" data-tab="my" hidden>
         <p id="myEmpty" class="note" data-i18n-html="my.empty_html">Set things up under “By format”, then add them with “Save as my preset” below.<br>Presets are lost if you clear your browser data, so exporting them to a file is a good idea.</p>
         <ul id="myList" class="my-list" role="radiogroup"></ul>
         <div class="my-tools">

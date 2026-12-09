@@ -27,7 +27,7 @@
     </div>
     <div class="top-right">
       <a class="navlink" href="index.html" data-icon="arrow-left" data-i18n="nav.toConvert">Converter</a>
-      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="Switch between light and dark"></button>
+      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="Dark mode"></button>
       <details class="log-pop">
         <summary data-icon="terminal" data-i18n="log">ffmpeg log</summary>
         <pre id="log"></pre>
@@ -43,7 +43,7 @@
   <div id="memBanner" class="mem-banner" data-icon="triangle-alert" role="status" hidden></div>
 
   <main class="trim-main">
-    <label id="drop" class="drop trim-drop" tabindex="0">
+    <label id="drop" class="drop trim-drop" tabindex="0" role="button">
       <input id="fileInput" type="file" accept="video/*,audio/*,.mp4,.mov,.m4v,.webm,.mkv,.mp3,.m4a,.aac,.wav,.flac,.ogg,.opus" hidden>
       <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
       <span class="drop-main" data-i18n="trim.drop">Drop a file here, or click to choose</span>

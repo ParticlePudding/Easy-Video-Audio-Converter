@@ -71,7 +71,7 @@ function build(src, file, lang) {
   h = h.replace(/(<meta name="description" content=")[^"]*(">)/, (m, a, b) => a + escAttr(page.description(lang)) + b);
 
   // 検索エンジン向け：正規の URL と、もう一方の言語版
-  h = h.replace(/\n {2}<link rel="(?:canonical|alternate)"[^>]*>/g, '');
+  h = h.replace(/\n[ \t]*<link rel="(?:canonical|alternate)"[^>]*>/g, '');   // インデントに関係なく、前回の分を消す
   h = h.replace(/(<meta name="description"[^>]*>)/, (m) => `${m}
   <link rel="canonical" href="${url(lang)}">
   <link rel="alternate" hreflang="ja" href="${url('ja')}">
@@ -114,7 +114,11 @@ function build(src, file, lang) {
 
   // 英語版は en/ の下に置くので、CSS・JS・ライセンス表記へのパスを 1 つ上に向ける
   if (up) {
-    h = h.replace(/(\s(?:href|src)=")(?!https?:|data:|#|\.\.\/|index\.html|trim\.html|en\/)([^"]+")/g, `$1${up}$2`);
+    // 書き換えるのは「同じサイトの中の相対パス」だけ。スキーム付き（https: mailto: data: など）・//・/・# で始まるものと、
+    // ページどうしのリンク（PAGES にあるファイル、../ 付き）はそのまま
+    const pages = Object.keys(PAGES).map((f) => f.replace(/[.]/g, '\\.')).join('|');
+    const keep = new RegExp(`^(?:[a-z][a-z0-9+.-]*:|//|/|#|\\.\\./|(?:${pages})(?:[?#]|$))`, 'i');
+    h = h.replace(/(\s(?:href|src|poster)=")([^"]+)"/g, (m, attr, url) => (keep.test(url) ? m : `${attr}${up}${url}"`));
   }
   for (const k of Object.keys(want)) {
     if (want[k] !== done[k]) {

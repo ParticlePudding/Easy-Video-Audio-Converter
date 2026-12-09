@@ -1,5 +1,6 @@
 // トリミングページ：波形を見ながら範囲を選び、ffmpeg.wasm で切り出す
 import { FFmpeg } from './vendor/ffmpeg/index.js';
+import { store, extOf, baseName, fmtSize, VIDEO_EXTS } from './common.js';
 import { t, initLanguage, applyStatic } from './i18n.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
 import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
@@ -22,10 +23,6 @@ const el = {
 // 指で操作する端末では「クリック」ではなく「タップ」と案内する
 if (matchMedia('(pointer: coarse)').matches) document.querySelector('.trim-drop .drop-main').dataset.i18n = 'trim.dropTouch';
 
-const store = {
-  get(key, fallback) { try { const v = localStorage.getItem(`kantan-henkan.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; } },
-  set(key, value) { try { localStorage.setItem(`kantan-henkan.${key}`, JSON.stringify(value)); } catch {} },
-};
 
 // ---------------------------------------------------------------------------
 // 状態
@@ -102,12 +99,10 @@ el.snap.addEventListener('change', () => { el.snap.dataset.userSet = '1'; });
 // ---------------------------------------------------------------------------
 let ffmpeg = null;
 let loading = null;
-let engineStatus = { key: 'trim.engineIdle', vars: {} };
 let logCapture = null;
 let onLogLine = null;
 
 function setEngine(st, key, ratio, vars = {}) {
-  engineStatus = { key, vars };
   el.engine.dataset.state = st;
   el.engineText.textContent = t(key, vars);
   // 未読込の短い表示には、詳しい説明をツールチップで添える
@@ -193,10 +188,6 @@ function appendLog(line) {
 // ---------------------------------------------------------------------------
 // ファイル読み込み
 // ---------------------------------------------------------------------------
-const VIDEO_EXTS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'avi', 'ts', 'mts', 'm2ts', '3gp'];
-const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
-const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
-const fmtSize = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 // 端末のメモリに対して大きいファイルなら、失敗するかもしれないことを先に知らせる
 // 1 画面に収めるため、ファイルを開いた後は注意文をファイル名の行に 1 行で出す（全文はマウスを乗せると表示）
@@ -952,7 +943,9 @@ el.exportBtn.addEventListener('click', async () => {
 
   async function exportNow() {
     const ff = await loadEngine();
+    if (cancelled) throw new Error('cancelled');   // 読み込み中に中止された
     const inPath = await mountInput(ff);
+    if (cancelled) throw new Error('cancelled');
     const out = `/trim.${fmt}`;
     let codec;
     if (fmt === 'mp4') {
@@ -1003,8 +996,13 @@ el.exportBtn.addEventListener('click', async () => {
 
 let cancelled = false;
 el.cancelBtn.addEventListener('click', () => {
-  if (!exporting || !ffmpeg) return;
+  if (!exporting) return;
   cancelled = true;
+  if (!ffmpeg) {
+    // エンジンの読み込み中：読み込みはそのまま続け（次に使う）、書き出しは始めない（exportNow で止める）
+    setStatus('job.cancelled');
+    return;
+  }
   ffmpeg.terminate();   // Worker を止める。次に使うときに読み込み直す
   ffmpeg = null;
   state.mounted = false;
@@ -1045,13 +1043,10 @@ window.addEventListener('drop', (e) => {
 // ---------------------------------------------------------------------------
 // 言語
 // ---------------------------------------------------------------------------
-function refreshLanguage() {
+// 起動時の表示（文言は HTML に入っているので、JS が作る部分だけを描く）
+function initialRender() {
   applyStatic();
-  document.title = `${t('trim.title')} — ${t('app.name')}`;
-  document.querySelector('meta[name="description"]')?.setAttribute('content', t('trim.description'));
   renderStatus();
-  el.engineText.textContent = t(engineStatus.key, engineStatus.vars);
-  el.engine.title = el.engine.title ? t(`${engineStatus.key}Long`) : '';
   if (state.file) { setupFormats(); showFrameUI(); }
   renderFileWarn();
   renderMemBanner();
@@ -1061,7 +1056,7 @@ function refreshLanguage() {
 // 英語版へ移る途中（lang-redirect.js）なら、ここで起動処理を止める（エンジンの読み込みなどを始めない）
 if (initLanguage(store)) await new Promise(() => {});
 setupSnap();
-refreshLanguage();
+initialRender();
 setEngine('idle', 'trim.engineIdle', 0);
 
 // ---------------------------------------------------------------------------
@@ -1101,3 +1096,6 @@ window.addEventListener('beforeunload', (e) => {
   e.returnValue = '';   // 古いブラウザ用
 });
 
+
+// 起動処理の終わり（自動テストが「移動しなかった」ことを確かめる目印にも使う）
+document.documentElement.dataset.ready = '';

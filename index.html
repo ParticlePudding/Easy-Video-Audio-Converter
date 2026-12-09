@@ -36,7 +36,7 @@
     </div>
     <div class="top-right">
       <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">トリミング</a>
-      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="ライト／ダークを切り替え"></button>
+      <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="ダークモード"></button>
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText" data-i18n="engine.loading">エンジンを読み込み中…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -49,7 +49,7 @@
   <main class="layout">
     <section class="panel">
       <h2><span class="step">1</span><span data-i18n="step1">ファイルを選ぶ</span></h2>
-      <label id="drop" class="drop" tabindex="0">
+      <label id="drop" class="drop" tabindex="0" role="button">
         <input id="fileInput" type="file" multiple hidden>
         <span class="drop-icon" data-icon="upload" aria-hidden="true"></span>
         <span class="drop-main" data-i18n="drop.main">ここにドロップ、またはクリックして選択</span>
@@ -58,17 +58,17 @@
 
       <h2><span class="step">2</span><span data-i18n="step2">変換先</span></h2>
       <div class="tabs" role="tablist">
-        <button type="button" class="tab" role="tab" data-tab="quick" data-icon="star" data-i18n="tab.quick">よく使う</button>
-        <button type="button" class="tab" role="tab" data-tab="format" data-icon="list-video" data-i18n="tab.format">形式を指定</button>
-        <button type="button" class="tab" role="tab" data-tab="my" data-icon="bookmark" data-i18n="tab.my">マイプリセット</button>
+        <button type="button" class="tab" role="tab" id="tab-quick" aria-controls="panel-quick" data-tab="quick" data-icon="star" data-i18n="tab.quick">よく使う</button>
+        <button type="button" class="tab" role="tab" id="tab-format" aria-controls="panel-format" data-tab="format" data-icon="list-video" data-i18n="tab.format">形式を指定</button>
+        <button type="button" class="tab" role="tab" id="tab-my" aria-controls="panel-my" data-tab="my" data-icon="bookmark" data-i18n="tab.my">マイプリセット</button>
       </div>
-      <div class="tab-panel" data-tab="quick">
+      <div class="tab-panel" id="panel-quick" role="tabpanel" aria-labelledby="tab-quick" data-tab="quick">
         <div id="quickList" class="cards" role="radiogroup"></div>
       </div>
-      <div class="tab-panel" data-tab="format" hidden>
+      <div class="tab-panel" id="panel-format" role="tabpanel" aria-labelledby="tab-format" data-tab="format" hidden>
         <div id="formatList" class="presets" role="radiogroup"></div>
       </div>
-      <div class="tab-panel" data-tab="my" hidden>
+      <div class="tab-panel" id="panel-my" role="tabpanel" aria-labelledby="tab-my" data-tab="my" hidden>
         <p id="myEmpty" class="note" data-i18n-html="my.empty_html">「形式を指定」で設定を作り、下の「マイプリセットに保存」で追加できます。<br>ブラウザのデータを消すと保存した設定も消えるので、エクスポートでファイルに書き出しておくと安心です。</p>
         <ul id="myList" class="my-list" role="radiogroup"></ul>
         <div class="my-tools">

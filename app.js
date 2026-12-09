@@ -2,13 +2,13 @@ import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { t, initLanguage, applyStatic, LocalizedError } from './i18n.js';
 import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
 import { splitArgs, checkCustomArgs, CONTROL_CHARS_G } from './custom-args.js';
+import { store, extOf, baseName, fmtSize, VIDEO_EXTS, AUDIO_EXTS } from './common.js';
 import { LOCAL_ONLY, getCoreURLs } from './engine.js';
 import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey, wroteNothing } from './memory.js';
 
 // '@キー' は表示時に翻訳する
 const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
 
-const APP_KEY = 'kantan-henkan';
 const own = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
 const EXPORT_FORMAT = 'kantan-henkan-presets';
 
@@ -140,7 +140,6 @@ const MIME_BY_EXT = {
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac',
   ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', mka: 'audio/x-matroska',
 };
-const extOf = (name) => (/\.([a-z0-9]+)$/i.exec(name)?.[1] || '').toLowerCase();
 
 const SPLIT = {
   id: 'q-split', icon: 'scissors-line-dashed', label: '@q-split.label', desc: '@q-split.desc',
@@ -287,15 +286,6 @@ for (const [k, input] of Object.entries(FIELDS)) {
 // ---------------------------------------------------------------------------
 // 保存（localStorage）
 // ---------------------------------------------------------------------------
-const store = {
-  get(key, fallback) {
-    try { const v = localStorage.getItem(`${APP_KEY}.${key}`); return v == null ? fallback : JSON.parse(v); } catch { return fallback; }
-  },
-  // 保存に成功したら true（容量超過などで失敗したら false）
-  set(key, value) {
-    try { localStorage.setItem(`${APP_KEY}.${key}`, JSON.stringify(value)); return true; } catch { return false; }
-  },
-};
 
 function getFieldValues() {
   const v = {};
@@ -396,11 +386,26 @@ function renderMy() {
 
 function showTab(name) {
   tab = name;
-  for (const tb of el.tabs) tb.setAttribute('aria-selected', String(tb.dataset.tab === name));
+  for (const tb of el.tabs) {
+    tb.setAttribute('aria-selected', String(tb.dataset.tab === name));
+    tb.tabIndex = tb.dataset.tab === name ? 0 : -1;   // Tab キーでは選択中のタブにだけ止まり、タブ間は矢印キーで移る
+  }
   for (const pnl of document.querySelectorAll('.tab-panel')) pnl.hidden = pnl.dataset.tab !== name;
   saveState();
 }
 for (const tb of el.tabs) tb.addEventListener('click', () => showTab(tb.dataset.tab));
+// タブの矢印キー操作（←→ で隣へ、Home／End で端へ。移った先をそのまま開く）
+el.tabs[0].parentElement.addEventListener('keydown', (e) => {
+  const tabs = [...el.tabs];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  const tb = tabs[(next + tabs.length) % tabs.length];
+  showTab(tb.dataset.tab);
+  tb.focus();
+});
 
 function select(presetId, myId, applyDefaults) {
   const p = byId(presetId) || QUICK[0];
@@ -622,9 +627,7 @@ let loading = null;
 let currentProgress = null;
 let logCapture = null;
 
-let engineStatus = { key: 'engine.loading', vars: {} };
 function setEngine(state, key, ratio, vars = {}) {
-  engineStatus = { key, vars };
   el.engine.dataset.state = state;
   el.engineText.textContent = t(key, vars);
   // 未読込の短い表示には、詳しい説明をツールチップで添える
@@ -728,8 +731,6 @@ window.addEventListener('drop', (e) => {
 // ---------------------------------------------------------------------------
 // キュー表示
 // ---------------------------------------------------------------------------
-const fmtSize = (n) => (n >= 1073741824 ? `${(n / 1073741824).toFixed(2)} GB`
-  : n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
 function renderJob(job) {
   const li = document.createElement('li');
@@ -762,7 +763,7 @@ function renderJob(job) {
   return li;
 }
 
-// 翻訳キー付きのボタン（言語切り替え時に applyStatic で書き換わる）
+// 翻訳キー付きのボタン（data-i18n を付けて作り、applyStatic で文言を入れる）
 const JOB_ICONS = { 'job.remove': 'x', 'job.download': 'download', 'job.zip': 'folder-archive', 'job.retry': 'rotate-ccw' };
 function i18nButton(key, onClick, tag = 'button') {
   const b = document.createElement(tag);
@@ -871,7 +872,6 @@ function readOptions() {
   };
 }
 
-const baseName = (name) => name.replace(/\.[^.]+$/, '') || 'output';
 
 
 // 映像を作るプリセットでは、映像は「本当の映像」の 1 本目（0:V:0。大文字 V は MP3 のジャケット画像などを除く）、
@@ -927,8 +927,6 @@ function withEngine(fn) {
 // ---------------------------------------------------------------------------
 // 変換前のファイル情報（プレビュー＋ ffmpeg による解析）
 // ---------------------------------------------------------------------------
-const VIDEO_EXTS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'ogv', 'avi', 'ts', 'mts', 'm2ts', '3gp', 'flv', 'wmv'];
-const AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'wma', 'aiff', 'mka'];
 
 function fmtDuration(sec) {
   const s = Math.round(sec * 10) / 10;
@@ -1112,7 +1110,8 @@ async function tryFast(job, p, o) {
       start: o.start, end: o.end, longEdge: o.longEdge, vfps: o.vfps, crf: o.crf, abr: o.abr,
       mute: o.mute, stripMeta: o.stripMeta, sampleRate: p.fast.sampleRate,
     }, {
-      onConversion: (c) => { currentFast = c; },
+      // 準備（ファイルの解析）中に中止が押されていたら、変換を始める前にすぐ止める
+      onConversion: (c) => { currentFast = c; if (cancelled) c.cancel().catch(() => {}); },
       onProgress: (r) => {
         if (!Number.isFinite(r)) return;
         const sec = (performance.now() - t0) / 1000;
@@ -1446,3 +1445,6 @@ import('./fast.js')
   .then((m) => m.fastSupported())
   .then((ok) => { fastOK = ok; updateSelectionUI(); })
   .catch(() => {});
+
+// 起動処理の終わり（自動テストが「移動しなかった」ことを確かめる目印にも使う）
+document.documentElement.dataset.ready = '';

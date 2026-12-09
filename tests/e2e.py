@@ -197,6 +197,14 @@ async def main():
         # --- 画面 -------------------------------------------------------------
         n = await page.eval_on_selector_all('#quickList .card', 'x => x.length')
         ok('よく使うカードは 10 枚', n == 10, n)
+        # タブ：矢印キーで移動して開く、選択中だけが Tab キーで止まる、パネルと結び付いている
+        await page.focus('#tab-quick')
+        await page.keyboard.press('ArrowRight')
+        st = await page.evaluate("[document.activeElement.id, document.getElementById('tab-format').getAttribute('aria-selected'), document.getElementById('panel-format').hidden, document.getElementById('tab-quick').tabIndex, document.getElementById('tab-format').getAttribute('aria-controls')]")
+        ok('タブ：→ キーで「形式を指定」へ移って開く（tablist / tabpanel）', st == ['tab-format', 'true', False, -1, 'panel-format'], st)
+        await page.keyboard.press('End'); await page.keyboard.press('ArrowRight')
+        ok('タブ：End のあと → で先頭に戻る', await page.evaluate("document.activeElement.id") == 'tab-quick')
+        ok('ファイル選択欄はボタンとして読み上げられる', await page.get_by_role('button', name='クリックして選択', exact=False).count() >= 1)
         await page.click('[data-id="q-adjust"]')
         vis = await page.evaluate("['optRotate','optSpeed','optVolume','optStripMeta','optStart'].map(id => !document.getElementById(id).closest('.field').hidden)")
         ok('調整プリセットで 回転・速度・音量・メタデータ・範囲 を表示', all(vis), vis)
@@ -423,7 +431,7 @@ async def main():
             json.dump(imp, f)
         await page.click('.tab[data-tab="my"]')
         await page.set_input_files('#importInput', path)
-        await page.wait_for_timeout(500)
+        await page.wait_for_function("(JSON.parse(localStorage.getItem('kantan-henkan.mypresets')) || []).some(m => m.name === 'ok-adjust')")
         stored = await page.evaluate("JSON.parse(localStorage.getItem('kantan-henkan.mypresets'))")
         by = {m['name']: m['options'] for m in stored}
         ok('インポート：正しい値はそのまま保存', by.get('ok-adjust') == {'rotate': 'hflip', 'speed': '1.25', 'volume': 'norm', 'stripMeta': True}, by.get('ok-adjust'))
@@ -442,7 +450,7 @@ async def main():
         await page.select_option('#optVolume', 'down'); await page.set_checked('#optStripMeta', True)
         PROMPT['answer'] = 'saved-adjust'
         await page.click('#saveMyBtn')
-        await page.wait_for_timeout(300)
+        await page.wait_for_function("(JSON.parse(localStorage.getItem('kantan-henkan.mypresets')) || []).some(m => m.name === 'saved-adjust')")
         stored = await page.evaluate("JSON.parse(localStorage.getItem('kantan-henkan.mypresets'))")
         sv = next((m for m in stored if m['name'] == 'saved-adjust'), None)
         ok('UI から保存：新しいキーも保存される', sv and sv['options'].get('rotate') == 'ccw' and sv['options'].get('speed') == '0.75'
@@ -497,16 +505,16 @@ async def main():
         await page.wait_for_function("!location.pathname.includes('/en/') && document.readyState === 'complete'")
         ok('英語版から日本語版へ戻れる（選択も日本語に）', await page.evaluate("document.documentElement.lang") == 'ja', page.url)
         await page.goto(URL + 'en/trim.html')
-        await page.wait_for_timeout(800)
+        await page.wait_for_function("document.documentElement.hasAttribute('data-ready')")   # 起動処理が終わるまで（移るならその前に移る）
         tl = await page.evaluate("[location.pathname, document.documentElement.lang, document.getElementById('langLink').getAttribute('href')]")
         ok('日本語を選んでいても、英語版の URL を直接開いたら英語版のまま（共有リンク）', tl[0].endswith('/en/trim.html') and tl[1] == 'en' and tl[2] == '../trim.html', tl)
         await page.goto(URL + 'en/')
-        await page.wait_for_timeout(800)
+        await page.wait_for_function("document.documentElement.hasAttribute('data-ready')")   # 起動処理が終わるまで（移るならその前に移る）
         ok('日本語を選んでいても /en/ は英語版のまま', await page.evaluate("location.pathname.endsWith('/en/') && document.documentElement.lang === 'en'"))
         await page.goto(URL + 'trim.html')
         await page.evaluate("localStorage.setItem('kantan-henkan.lang', JSON.stringify('en'))")
         await page.reload()
-        await page.wait_for_timeout(800)
+        await page.wait_for_function("document.documentElement.hasAttribute('data-ready')")   # 起動処理が終わるまで（移るならその前に移る）
         ok('英語を選んでいても、日本語版のトリミングを直接開いたらそのまま', await page.evaluate("location.pathname.endsWith('/trim.html') && !location.pathname.includes('/en/') && document.documentElement.lang === 'ja'"))
         await page.evaluate("localStorage.setItem('kantan-henkan.lang', JSON.stringify('ja'))")
 
@@ -565,7 +573,7 @@ async def main():
         await p4.goto(URL + 'en/index.html')
         await p4.wait_for_selector('#themeBtn')
         st4 = await p4.evaluate(f"[document.documentElement.dataset.theme, {bg}, document.getElementById('themeBtn').title]")
-        ok('まだ選んでいなければ端末のダーク設定に従う（英語版）', st4 == ['dark', 'rgb(19, 18, 24)', 'Switch between light and dark'], st4)
+        ok('まだ選んでいなければ端末のダーク設定に従う（英語版）', st4 == ['dark', 'rgb(19, 18, 24)', 'Dark mode'], st4)
         await ctx4.close()
 
         # ブラウザが英語で、まだ選んでいない人には英語版を案内する（自動では移らない）
