@@ -739,6 +739,7 @@ summary[data-icon]::before, .file-warn[data-icon]::before, .job-warn[data-icon]:
 [data-icon="pause"] { --icon: url("vendor/lucide/pause.svg"); }
 [data-icon="play"] { --icon: url("vendor/lucide/play.svg"); }
 [data-icon="rotate-ccw"] { --icon: url("vendor/lucide/rotate-ccw.svg"); }
+[data-icon="stamp"] { --icon: url("vendor/lucide/stamp.svg"); }
 [data-icon="scale"] { --icon: url("vendor/lucide/scale.svg"); }
 [data-icon="scissors-line-dashed"] { --icon: url("vendor/lucide/scissors-line-dashed.svg"); }
 [data-icon="scissors"] { --icon: url("vendor/lucide/scissors.svg"); }

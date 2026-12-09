@@ -100,7 +100,20 @@ def make_media():
     m['fps24'] = os.path.join(WORK, 'film-24fps.mp4')
     ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=24:duration=2', '-f', 'lavfi', '-i', 'sine=duration=2',
        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', m['fps24'])
+    # ウォーターマーク用：赤い画像（200x100）と、JPEG の写真
+    m['wm_red'] = os.path.join(WORK, 'logo-red.png')
+    ff('-f', 'lavfi', '-i', 'color=c=red:s=200x100', '-frames:v', '1', m['wm_red'])
+    m['photo_jpg'] = os.path.join(WORK, 'photo.jpg')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360', '-frames:v', '1', m['photo_jpg'])
     return m
+
+
+def pixels(path, x, y, w, h, t=1):
+    """動画・画像の指定範囲の画素（RGB のバイト列）"""
+    pre = ['-ss', str(t)] if t else []
+    r = subprocess.run(['ffmpeg', '-loglevel', 'error', *pre, '-i', path, '-frames:v', '1', '-vf', f'crop={w}:{h}:{x}:{y}',
+                        '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True, check=True)
+    return r.stdout
 
 
 PROMPT = {'answer': None}   # prompt に入力する文字列（None なら既定値のまま OK）
@@ -134,7 +147,9 @@ async def convert(page, path, preset, fields=None, tab='quick', expect='done'):
       e.value = ''; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true })); } }""")
     for sel, val in (fields or {}).items():
         kind = await page.eval_on_selector(sel, 'e => e.tagName + ":" + e.type')
-        if kind == 'SELECT:select-one':
+        if kind.endswith(':file'):
+            await page.set_input_files(sel, val)
+        elif kind == 'SELECT:select-one':
             await page.select_option(sel, val)
         elif kind.endswith('checkbox'):
             await page.set_checked(sel, bool(val))
@@ -227,7 +242,7 @@ async def main():
 
         # --- 画面 -------------------------------------------------------------
         n = await page.eval_on_selector_all('#quickList .card', 'x => x.length')
-        ok('よく使うカードは 10 枚', n == 10, n)
+        ok('よく使うカードは 11 枚', n == 11, n)
         # タブ：矢印キーで移動して開く、選択中だけが Tab キーで止まる、パネルと結び付いている
         await page.focus('#tab-quick')
         await page.keyboard.press('ArrowRight')
@@ -528,6 +543,40 @@ async def main():
         out, st = await convert(page, media['fps24'], 'q-sns', {'#optEnd': ''})
         v = streams(probe(out), 'video')[0] if out else {}
         ok('SNS投稿用：24fps の動画は 30fps に上げない', out and v.get('r_frame_rate') == '24/1', (v.get('r_frame_rate'), st))
+        # --- ウォーターマーク ---------------------------------------------------
+        out, st = await convert(page, media['odd'], 'q-watermark', {'#optWmKind': 'image', '#optWmImage': media['wm_red'], '#optWmPos': 'br',
+                                                                    '#optWmSize': '20', '#optWmOpacity': '100', '#optEnd': '2'})
+        info = probe(out) if out else None
+        v = streams(info, 'video')[0] if info else {}
+        # 640x360 の 20% ＝ 128x64。右下（余白は短い辺の 3% ≒ 11px）なので、x 501〜629・y 285〜349 が赤い
+        red = pixels(out, 540, 300, 4, 4) if out else b''
+        corner = pixels(out, 20, 20, 4, 4) if out else b''
+        is_red = lambda b: b and all(b[i] > 180 and b[i + 1] < 90 and b[i + 2] < 90 for i in range(0, len(b), 3))
+        ok('ウォーターマーク（画像）：右下に幅 20% で重なり、MP4・偶数サイズ・音声あり',
+           out and out.endswith('.mp4') and (v.get('width'), v.get('height')) == (640, 360) and is_red(red) and not is_red(corner)
+           and streams(info, 'audio'), (st, v.get('width'), red[:6], corner[:6]))
+        out, st = await convert(page, media['odd'], 'q-watermark', {'#optWmKind': 'image', '#optWmImage': media['wm_red'], '#optWmSize': '20', '#optWmOpacity': '40', '#optEnd': '2'})
+        half = pixels(out, 540, 300, 4, 4) if out else b''
+        ok('ウォーターマーク：不透明度 40% なら下の映像が透ける', out and half and not is_red(half), (st, half[:6]))
+        out, st = await convert(page, media['black'], 'q-watermark', {'#optWmKind': 'text', '#optWmText': '© TEST 透かし', '#optWmPos': 'tl',
+                                                                      '#optWmSize': '40', '#optWmOpacity': '100', '#optEnd': ''})
+        region = pixels(out, 11, 11, 250, 60) if out else b''
+        ok('ウォーターマーク（文字・日本語入り）：左上に白い文字が入る', out and max(region or b'\0') > 200, (st, max(region or b'\0')))
+        rest = pixels(out, 400, 250, 100, 60) if out else b''
+        ok('ウォーターマーク：ほかの場所は元のまま（黒）', out and max(rest or b'\xff') < 40, max(rest or b'\xff'))
+        out, st = await convert(page, media['photo_jpg'], 'q-watermark', {'#optWmPos': 'c'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('ウォーターマーク：JPEG の写真は JPEG のまま（同じ大きさ）', out and out.endswith('.jpg') and v.get('codec_name') == 'mjpeg'
+           and (v.get('width'), v.get('height')) == (640, 360), (st, v.get('codec_name'), v.get('width')))
+        DIALOGS.clear()
+        await page.fill('#optWmText', '')
+        await page.click('#clearBtn')
+        await page.set_input_files('#fileInput', media['black'])
+        await page.click('#runBtn')
+        await page.wait_for_timeout(500)
+        st = await page.eval_on_selector('.job', 'e => e.dataset.state')
+        ok('ウォーターマーク：文字が空なら実行せずに案内する', st == 'pending' and any('文字を入力' in d for d in DIALOGS), (st, DIALOGS))
+
         # 保存されていたカスタム引数は、このページで初めて実行する前に中身を見せて確認する
         await page.evaluate("""() => localStorage.setItem('kantan-henkan.mypresets', JSON.stringify([{ id: 'c1', name: 'stored-custom',
           preset: 'custom', options: { custom: '-i {in} -vn -c:a libmp3lame -b:a 96k {out}', customExt: 'mp3' } }]))""")

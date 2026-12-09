@@ -188,6 +188,46 @@
               <option value="down" data-i18n="volume.down">音量ダウン（−6dB）</option>
             </select>
           </label>
+          <label class="field" data-for="wm"><span data-i18n="opt.wmKind">ウォーターマーク</span>
+            <select id="optWmKind">
+              <option value="text" data-i18n="wmKind.text">文字</option>
+              <option value="image" data-i18n="wmKind.image">画像（ロゴなど）</option>
+            </select>
+          </label>
+          <label class="field" data-for="wm" data-wm="text"><span data-i18n="opt.wmText">入れる文字</span>
+            <input id="optWmText" type="text" maxlength="60" spellcheck="false" data-i18n-placeholder="opt.wmText.ph" placeholder="例 © 2026 山田">
+          </label>
+          <label class="field" data-for="wm" data-wm="image"><span data-i18n="opt.wmImage">画像（背景が透明な PNG がおすすめ）</span>
+            <input id="optWmImage" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp">
+          </label>
+          <label class="field" data-for="wm"><span data-i18n="opt.wmPos">位置</span>
+            <select id="optWmPos">
+              <option value="br" data-i18n="wmPos.br">右下</option>
+              <option value="bl" data-i18n="wmPos.bl">左下</option>
+              <option value="tr" data-i18n="wmPos.tr">右上</option>
+              <option value="tl" data-i18n="wmPos.tl">左上</option>
+              <option value="c" data-i18n="wmPos.c">中央</option>
+            </select>
+          </label>
+          <label class="field" data-for="wm"><span data-i18n="opt.wmSize">大きさ（幅に対する割合）</span>
+            <select id="optWmSize">
+              <option value="5">5%</option>
+              <option value="10">10%</option>
+              <option value="15" selected>15%</option>
+              <option value="20">20%</option>
+              <option value="30">30%</option>
+              <option value="40">40%</option>
+            </select>
+          </label>
+          <label class="field" data-for="wm"><span data-i18n="opt.wmOpacity">不透明度</span>
+            <select id="optWmOpacity">
+              <option value="100">100%</option>
+              <option value="80" selected>80%</option>
+              <option value="60">60%</option>
+              <option value="40">40%</option>
+              <option value="20">20%</option>
+            </select>
+          </label>
           <label class="field check wide" data-for="fast">
             <input id="optFast" type="checkbox" checked> <span data-i18n="opt.fast">高速変換（WebCodecs）を使う</span>
             <span class="hint" data-i18n="opt.fast.hint">ブラウザ内蔵のエンコーダーで大幅に速く変換します。使えないファイルや環境では自動で通常の変換になります</span>

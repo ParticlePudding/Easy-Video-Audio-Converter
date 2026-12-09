@@ -146,6 +146,7 @@ const MIME_BY_EXT = {
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', mkv: 'video/x-matroska', webm: 'video/webm',
   mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', flac: 'audio/flac',
   ogg: 'audio/ogg', oga: 'audio/ogg', opus: 'audio/ogg', mka: 'audio/x-matroska',
+  png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp',
 };
 
 const SPLIT = {
@@ -256,7 +257,90 @@ const FORMATS = [
   { id: 'custom', group: '@group.custom', label: '@custom.label', sub: '@custom.sub', ext: null, mime: '', opts: ['custom'], args: null },
 ];
 
+// --- ウォーターマーク ---------------------------------------------------------
+// 文字も画像も、ブラウザで透過 PNG にしてから 2 つめの入力として重ねる（文字はフォントを同梱せず、端末のフォントで描く）
+// 大きさは動画（画像）の幅に対する割合、余白は短い辺の 3%
+const WM_MARGIN = 'min(W,H)*0.03';
+const WM_POS = { br: ['W-w-M', 'H-h-M'], bl: ['M', 'H-h-M'], tr: ['W-w-M', 'M'], tl: ['M', 'M'], c: ['(W-w)/2', '(H-h)/2'] };
+const WM_SIZES = ['5', '10', '15', '20', '30', '40'];
+const WM_OPACITY = ['100', '80', '60', '40', '20'];
+const WM_TEXT_MAX = 60;
+// 画像のまま書き出す入力の拡張子（それ以外は動画として MP4 にする）
+const WM_IMAGE_OUT = { png: 'png', jpg: 'jpg', jpeg: 'jpg', webp: 'webp', bmp: 'png' };
+const WM_NAME = '__kantan_watermark__.png';   // マウント先での名前（入力のファイル名と重ならないもの）
+
+const WATERMARK = {
+  id: 'q-watermark', icon: 'stamp', label: '@q-watermark.label', desc: '@q-watermark.desc', video: true,
+  ext: null, mime: '', opts: ['trim', 'wm', 'crf', 'abr', 'mute'],
+  defaults: { wmPos: 'br', wmSize: '15', wmOpacity: '80', crf: '23', abr: '160k', mute: false },
+  watermark: true,
+  // 動画は MP4、画像は同じ形式（JPEG は PNG で書き出してからブラウザで JPEG にする）
+  outExt: (o, info, fileName) => WM_IMAGE_OUT[extOf(fileName)] || 'mp4',
+  ffExt: (ext) => (ext === 'jpg' ? 'png' : null),
+  post: (blob, ext) => (ext === 'jpg' ? reencodeImage(blob, 'image/jpeg', 0.92) : blob),
+  args: (o, info) => {
+    const image = info.outExt !== 'mp4';
+    const [x, y] = (WM_POS[o.wmPos] || WM_POS.br).map((v) => v.replaceAll('M', WM_MARGIN));
+    const alpha = (Number(o.wmOpacity) || 100) / 100;
+    const fc = [
+      `[1:v]format=rgba${alpha < 1 ? `,colorchannelmixer=aa=${alpha}` : ''}[wm0]`,
+      // 透かしを元の映像の幅の N% に（縦横比は保つ）。scale2ref では iw が基準（元の映像）、mdar が透かしの縦横比
+      `[wm0][0:V:0]scale2ref=w='iw*${(Number(o.wmSize) || 15) / 100}':h='ow/mdar'[wm][base]`,
+      `[base][wm]overlay=x='${x}':y='${y}'${image ? '' : `,${EVEN},format=yuv420p`}[v]`,
+    ].join(';');
+    if (image) {
+      return ['-filter_complex', fc, '-map', '[v]', '-frames:v', '1', ...(info.outExt === 'webp' ? ['-c:v', 'libwebp', '-quality', '90'] : [])];
+    }
+    return [
+      '-filter_complex', fc, '-map', '[v]', ...x264(o.crf),
+      ...(o.mute ? ['-an'] : ['-map', '0:a:0?', '-c:a', 'aac', '-b:a', o.abr]),
+      '-movflags', '+faststart',
+    ];
+  },
+};
+
+// ウォーターマークの画像（透過 PNG）をブラウザで作る
+async function makeWatermark(o) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (o.wmKind === 'image') {
+    const file = el.wmImage.files[0];
+    if (!file) throw new LocalizedError('err.wmNoImage');
+    if (file.size > 20 * 1024 * 1024) throw new LocalizedError('err.wmBadImage');
+    let bmp;
+    try { bmp = await createImageBitmap(file); } catch { throw new LocalizedError('err.wmBadImage'); }
+    // 大きすぎる画像は縮める（重ねるときは動画の幅に合わせて縮めるので、これで十分）
+    const k = Math.min(1, 2048 / Math.max(bmp.width, bmp.height));
+    canvas.width = Math.max(1, Math.round(bmp.width * k));
+    canvas.height = Math.max(1, Math.round(bmp.height * k));
+    ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close?.();
+  } else {
+    const text = String(o.wmText || '').trim();
+    if (!text) throw new LocalizedError('err.wmNoText');
+    // 白い文字に黒い縁取り（明るい映像でも暗い映像でも読めるように）
+    const px = 160;
+    const font = `bold ${px}px system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif`;
+    ctx.font = font;
+    const pad = Math.round(px * 0.12);
+    canvas.width = Math.ceil(ctx.measureText(text).width) + pad * 2;
+    canvas.height = Math.round(px * 1.3) + pad * 2;
+    ctx.font = font;   // 大きさを変えると設定が消えるので付け直す
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = Math.round(px * 0.1);
+    ctx.strokeStyle = 'rgba(0,0,0,0.65)';
+    ctx.strokeText(text, pad, canvas.height / 2);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(text, pad, canvas.height / 2);
+  }
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new LocalizedError('err.imageEncode');
+  return blob;
+}
+
 QUICK.splice(1, 0, SPLIT, ADJUST);   // 「MP4に変換」の次に表示
+QUICK.push(WATERMARK);
 const ALL = [...QUICK, ...FORMATS];
 // 「撮影情報（メタデータ）を削除」はカスタム以外のすべてで使える
 for (const p of ALL) if (p.id !== 'custom') p.opts.push('meta');
@@ -276,6 +360,7 @@ const el = {
   save: $('saveMyBtn'), exportBtn: $('exportBtn'), importBtn: $('importBtn'), importInput: $('importInput'),
   crfOut: $('crfOut'),
   fast: $('optFast'),
+  wmImage: $('optWmImage'),
   run: $('runBtn'), cancel: $('cancelBtn'), srStatus: $('srStatus'), clear: $('clearBtn'), queue: $('queue'), log: $('log'),
 };
 // オプション欄（キー → input 要素）
@@ -284,6 +369,7 @@ const FIELDS = {
   abr: $('optAbr'), mute: $('optMute'), target: $('optTarget'), custom: $('optCustom'), customExt: $('optCustomExt'),
   splitBy: $('optSplitBy'), splitTime: $('optSplitTime'), splitCount: $('optSplitCount'), splitExact: $('optSplitExact'),
   rotate: $('optRotate'), speed: $('optSpeed'), volume: $('optVolume'), stripMeta: $('optStripMeta'),
+  wmKind: $('optWmKind'), wmText: $('optWmText'), wmPos: $('optWmPos'), wmSize: $('optWmSize'), wmOpacity: $('optWmOpacity'),
   longEdge: $('optLongEdge'), vfps: $('optVfps'), imgQuality: $('optImgQ'),
 };
 const FIELD_DEFAULTS = {};
@@ -296,7 +382,7 @@ for (const [k, input] of Object.entries(FIELDS)) {
 // ---------------------------------------------------------------------------
 
 // オプション欄の表示名（エラーの案内で内部のキー名を見せないため）
-const FIELD_LABEL_KEYS = { longEdge: 'opt.long', imgQuality: 'opt.imgq', custom: 'custom.label' };
+const FIELD_LABEL_KEYS = { longEdge: 'opt.long', imgQuality: 'opt.imgq', custom: 'custom.label' };   // ほかは opt.<キー>
 function fieldLabel(k) {
   const key = FIELD_LABEL_KEYS[k] || `opt.${k}`;
   const label = t(key);
@@ -441,6 +527,7 @@ function updateSelectionUI() {
   }
   for (const f of document.querySelectorAll('.field[data-for]')) {
     f.hidden = !p.opts.includes(f.dataset.for) || (f.dataset.split && f.dataset.split !== FIELDS.splitBy.value)
+      || (f.dataset.wm && f.dataset.wm !== FIELDS.wmKind.value)
       || (f.dataset.for === 'fast' && !fastOK);
   }
   FIELDS.width.placeholder = p.id === 'gif' || p.id === 'q-gif' ? '480' : t('opt.width.ph');
@@ -453,6 +540,7 @@ function updateSelectionUI() {
 }
 
 FIELDS.splitBy.addEventListener('change', () => updateSelectionUI());
+FIELDS.wmKind.addEventListener('change', () => updateSelectionUI());
 for (const input of Object.values(FIELDS)) {
   input.addEventListener('input', () => { el.crfOut.textContent = FIELDS.crf.value; saveState(); });
   input.addEventListener('change', saveState);
@@ -501,6 +589,11 @@ function cleanOption(k, v) {
     case 'longEdge': return v === '' || v === 'auto' || LONG_EDGES.includes(String(v)) ? String(v) : undefined;
     case 'vfps': return v === '' || VFPS_VALUES.includes(String(v)) ? String(v) : undefined;
     case 'imgQuality': return intIn(v, 1, 100) ? String(v) : undefined;
+    case 'wmKind': return v === 'text' || v === 'image' ? v : undefined;
+    case 'wmText': { if (typeof v !== 'string') return undefined; const s = v.replace(CONTROL_CHARS_G, ''); return s.length <= WM_TEXT_MAX ? s : undefined; }
+    case 'wmPos': return typeof v === 'string' && own(WM_POS, v) ? v : undefined;
+    case 'wmSize': return WM_SIZES.includes(String(v)) ? String(v) : undefined;
+    case 'wmOpacity': return WM_OPACITY.includes(String(v)) ? String(v) : undefined;
     case 'customExt': { const s = String(v).toLowerCase().replace(/^\./, ''); return CUSTOM_EXTS.includes(s) ? s : undefined; }
     case 'custom': { const s = String(v).replace(/[ \t\r\n]+/g, ' ').trim(); return s.length <= 1000 && !checkCustomArgs(s) ? s : undefined; }
     default: return undefined;
@@ -891,6 +984,11 @@ function readOptions() {
     // カスタム引数・拡張子は開始時の値で固定する（実行中に欄を書き換えても影響しない）
     custom: f.custom,
     customExt: f.customExt,
+    wmKind: cleanOption('wmKind', f.wmKind) || 'text',
+    wmText: (cleanOption('wmText', f.wmText) ?? '').trim(),
+    wmPos: cleanOption('wmPos', f.wmPos) || 'br',
+    wmSize: cleanOption('wmSize', f.wmSize) || '15',
+    wmOpacity: cleanOption('wmOpacity', f.wmOpacity) || '80',
   };
 }
 
@@ -926,6 +1024,7 @@ function buildCommand(p, o, inPath, outPath, info) {
   return [
     '-hide_banner', '-y',
     ...pre, ...(p.inputTrim ? limit : []), ...LOCAL_ONLY, '-i', inPath,
+    ...(p.watermark ? [...LOCAL_ONLY, '-i', info.wmPath] : []),
     ...(p.inputTrim ? [] : limit),
     ...videoMaps(p, args),
     ...args,
@@ -1188,11 +1287,12 @@ async function runJob(job, p, o) {
   // ※ カスタム引数のフィルタ（metadata=file= など）が /tmp などに書いたファイルも消せるよう、下の階層まで見る
   const before = new Set(await listAllFiles(ff));
   await ff.createDir(mountDir);
-  await ff.mount('WORKERFS', { files: [job.file] }, mountDir);
+  // ウォーターマークの画像も同じ場所にマウントする（2 つめの入力）
+  await ff.mount('WORKERFS', { files: [job.file], ...(o.wmBlob ? { blobs: [{ name: WM_NAME, data: o.wmBlob }] } : {}) }, mountDir);
   const t0 = performance.now();
 
   try {
-    const info = {};
+    const info = { wmPath: o.wmBlob ? `${mountDir}/${WM_NAME}` : null };
     if (p.needsDuration || p.needsProbe || p.video) {
       const probe = await probeInfo(ff, inPath);
       // 映像を作るプリセットに、映像のないファイル（音声だけ、ジャケット画像付きの MP3 など）が来たら案内する
@@ -1210,12 +1310,15 @@ async function runJob(job, p, o) {
       info.fps = probe.fps;
     }
     if (p.outExt) ext = p.outExt(o, info, job.file.name);
+    info.outExt = ext;
+    // ffmpeg で書き出す形式（JPEG のように、PNG で書き出してからブラウザで変換するものがある）
+    const ffExt = typeof p.ffExt === 'function' ? p.ffExt(ext) : p.ffExt;
     if (p.multi) {
       outName = `${baseName(job.file.name)}_partNNN.${ext}`;
       outPath = `/out${job.id}_%03d.${ext}`;
     } else {
       outName = outputName(job.file.name, ext);
-      outPath = `/out${job.id}.${p.ffExt || ext}`;
+      outPath = `/out${job.id}.${ffExt || ext}`;
     }
     const args = buildCommand(p, o, inPath, outPath, info);
     appendLog(`\n=== ${job.file.name} → ${outName}\n$ ffmpeg ${args.join(' ')}`);
@@ -1250,7 +1353,7 @@ async function runJob(job, p, o) {
     if (cancelled) throw new LocalizedError('job.cancelled');
     const runLog = logBuf.slice(Math.max(0, logMark - 200));
     if (code !== 0) {
-      const key = ffmpegErrorKey(runLog, { visual: p.video || IMAGE_EXTS.includes(p.ffExt || ext) });
+      const key = ffmpegErrorKey(runLog, { visual: p.video || IMAGE_EXTS.includes(ffExt || ext) });
       throw key ? new LocalizedError(key) : new LocalizedError('err.ffmpeg', { code });
     }
     if (p.multi) {
@@ -1262,8 +1365,8 @@ async function runJob(job, p, o) {
     const data = await ff.readFile(outPath).catch(() => null);
     if (!data?.length) throw new LocalizedError('err.empty');
     const mime = p.mime || MIME_BY_EXT[ext] || 'application/octet-stream';
-    let blob = new Blob([data.buffer], { type: p.ffExt ? `image/${p.ffExt}` : mime });
-    if (p.post) blob = await p.post(blob);
+    let blob = new Blob([data.buffer], { type: ffExt ? `image/${ffExt}` : mime });
+    if (p.post) blob = await p.post(blob, ext);
     job.url = URL.createObjectURL(blob);
     const sec = ((performance.now() - t0) / 1000).toFixed(1);
     setJob(job, 'done', 'job.done', { size: fmtSize(blob.size), sec }, 1);
@@ -1395,6 +1498,11 @@ el.run.addEventListener('click', async () => {
   let o;
   try { o = readOptions(); } catch (e) { alert(e.message); return; }
   const p = byId(selection.preset);
+  // ウォーターマークの画像は、実行の前に 1 回だけ作る（文字が空・画像が未選択ならここで案内する）
+  if (p.watermark) {
+    try { o.wmBlob = await makeWatermark(o); } catch (e) { alert(e.message); return; }
+  }
+  if (running) return;   // 画像を作っている間に二重に押された
   // 保存済みのカスタム引数は、このページで初めて実行する前に中身を見せて確認する
   // （GitHub Pages では同じユーザーのほかのページとブラウザの保存領域を共有するため、そこから書き換えられていないか）
   if (p.id === 'custom' && !trustedCustom.has(o.custom)) {
