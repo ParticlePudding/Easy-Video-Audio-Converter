@@ -740,6 +740,13 @@ summary[data-icon]::before, .file-warn[data-icon]::before, .job-warn[data-icon]:
 [data-icon="play"] { --icon: url("vendor/lucide/play.svg"); }
 [data-icon="rotate-ccw"] { --icon: url("vendor/lucide/rotate-ccw.svg"); }
 [data-icon="stamp"] { --icon: url("vendor/lucide/stamp.svg"); }
+[data-icon="crop"] { --icon: url("vendor/lucide/crop.svg"); }
+[data-icon="combine"] { --icon: url("vendor/lucide/combine.svg"); }
+[data-icon="audio-lines"] { --icon: url("vendor/lucide/audio-lines.svg"); }
+[data-icon="captions"] { --icon: url("vendor/lucide/captions.svg"); }
+[data-icon="file-image"] { --icon: url("vendor/lucide/file-image.svg"); }
+[data-icon="arrow-up"] { --icon: url("vendor/lucide/arrow-up.svg"); }
+[data-icon="arrow-down"] { --icon: url("vendor/lucide/arrow-down.svg"); }
 [data-icon="scale"] { --icon: url("vendor/lucide/scale.svg"); }
 [data-icon="scissors-line-dashed"] { --icon: url("vendor/lucide/scissors-line-dashed.svg"); }
 [data-icon="scissors"] { --icon: url("vendor/lucide/scissors.svg"); }
@@ -835,13 +842,23 @@ html[data-redirecting] body { visibility: hidden; }
 }
 
 /* ウォーターマークのプレビュー：映像（画像）と同じ大きさの枠に、透かしを重ねて表示する */
-.wm-preview { gap: 8px; }
-.wm-stage { position: relative; display: inline-block; align-self: flex-start; max-width: 100%; line-height: 0;
+.pv-preview { gap: 8px; }
+.pv-stage { position: relative; display: inline-block; align-self: flex-start; max-width: 100%; line-height: 0;
   background: #000; border-radius: 8px; overflow: hidden; touch-action: none; }
-.wm-stage video, .wm-stage > img:not(.wm-mark) { display: block; max-width: 100%; max-height: 50vh; width: auto; height: auto; }
+.pv-stage video, .pv-stage > img:not(.wm-mark) { display: block; max-width: 100%; max-height: 50vh; width: auto; height: auto; }
 .wm-mark { position: absolute; left: 0; top: 0; cursor: grab; user-select: none; -webkit-user-drag: none; }
 .wm-mark:active { cursor: grabbing; }
 .wm-mark:focus-visible { outline: 2px dashed var(--md-primary); outline-offset: 2px; }
-.wm-seek { display: flex; align-items: center; gap: 8px; }
-.wm-seek input { flex: 1; }
-.wm-seek output { font-variant-numeric: tabular-nums; min-width: 5em; text-align: right; }
+.pv-seek { display: flex; align-items: center; gap: 8px; }
+.pv-seek input { flex: 1; }
+.pv-seek output { font-variant-numeric: tabular-nums; min-width: 5em; text-align: right; }
+.wm-mark.tile { pointer-events: none; }
+/* 切り抜く範囲：枠の外を暗くする */
+.crop-box { position: absolute; left: 0; top: 0; box-sizing: border-box; border: 2px solid #fff; cursor: grab;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, .55); outline: 1px solid rgba(0, 0, 0, .6); }
+.crop-box:active { cursor: grabbing; }
+.crop-box:focus-visible { outline: 2px dashed var(--md-primary); outline-offset: 2px; }
+.field input[type="color"] { width: 64px; height: 40px; padding: 2px; }
+/* つなげる：順番を入れ替えるボタン（ほかのプリセットでは出さない） */
+.job-move { display: inline-flex; gap: 2px; margin-right: 6px; }
+.queue:not(.reorder) .job-move, .job:not([data-state="pending"]) .job-move { display: none; }

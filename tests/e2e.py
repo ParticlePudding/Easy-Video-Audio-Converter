@@ -103,6 +103,10 @@ def make_media():
     # ウォーターマーク用：赤い画像（200x100）と、JPEG の写真
     m['wm_red'] = os.path.join(WORK, 'logo-red.png')
     ff('-f', 'lavfi', '-i', 'color=c=red:s=200x100', '-frames:v', '1', m['wm_red'])
+    # 字幕（Shift_JIS・CRLF の SRT。書式タグ入り）
+    m['srt'] = os.path.join(WORK, 'subs-sjis.srt')
+    with open(m['srt'], 'wb') as f:
+        f.write('1\r\n00:00:00,500 --> 00:00:01,500\r\nこんにちは、字幕です\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n<i>Second</i>\r\n'.encode('shift_jis'))
     m['photo_jpg'] = os.path.join(WORK, 'photo.jpg')
     ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360', '-frames:v', '1', m['photo_jpg'])
     return m
@@ -242,7 +246,7 @@ async def main():
 
         # --- 画面 -------------------------------------------------------------
         n = await page.eval_on_selector_all('#quickList .card', 'x => x.length')
-        ok('よく使うカードは 11 枚', n == 11, n)
+        ok('よく使うカードは 15 枚', n == 15, n)
         # タブ：矢印キーで移動して開く、選択中だけが Tab キーで止まる、パネルと結び付いている
         await page.focus('#tab-quick')
         await page.keyboard.press('ArrowRight')
@@ -577,10 +581,10 @@ async def main():
         await page.fill('#optEnd', '2')
         await page.set_input_files('#fileInput', media['odd'])
         await page.wait_for_selector('#wmMark:not([hidden])', timeout=30000)
-        await page.wait_for_selector('#wmSeekRow:not([hidden])', timeout=30000)
+        await page.wait_for_selector('#pvSeekRow:not([hidden])', timeout=30000)
         await page.locator('#wmMark').scroll_into_view_if_needed()
         await page.wait_for_timeout(300)
-        stage = await page.locator('#wmStage').bounding_box()
+        stage = await page.locator('#pvStage').bounding_box()
         mark = await page.locator('#wmMark').bounding_box()
         # 右下（余白 3%）に、表示の幅の 20% で置かれている
         ok('プレビュー：透かしを右下に、表示の幅の 20% で重ねる', abs(mark['width'] - stage['width'] * 0.2) < 2
@@ -615,6 +619,108 @@ async def main():
         await page.wait_for_timeout(500)
         st = await page.eval_on_selector('.job', 'e => e.dataset.state')
         ok('ウォーターマーク：文字が空なら実行せずに案内する', st == 'pending' and any('文字を入力' in d for d in DIALOGS), (st, DIALOGS))
+
+        # --- ウォーターマーク：画像と文字・書体と色・敷き詰め -------------------------------
+        out, st = await convert(page, media['black'], 'q-watermark', {'#optWmKind': 'both', '#optWmImage': media['wm_red'], '#optWmText': 'LOGO',
+                                                                      '#optWmFont': 'mincho', '#optWmColor': '#ffdd00', '#optWmPos': 'tl', '#optWmSize': '40', '#optWmOpacity': '100'})
+        reg = pixels(out, 11, 11, 256, 40) if out else b''
+        px3 = [reg[i:i + 3] for i in range(0, len(reg), 3)]
+        ok('ウォーターマーク（画像と文字）：ロゴ（赤）と黄色の文字が並ぶ',
+           any(c[0] > 180 and c[1] < 90 and c[2] < 90 for c in px3) and any(c[0] > 180 and c[1] > 160 and c[2] < 100 for c in px3), st)
+        out, st = await convert(page, media['black'], 'q-watermark', {'#optWmKind': 'text', '#optWmText': 'TILE', '#optWmColor': '#ffffff', '#optWmPos': 'tile',
+                                                                      '#optWmSize': '15', '#optWmOpacity': '100'})
+        quads = [max(pixels(out, x, y, 160, 90) or b'\0') for x, y in ((0, 0), (320, 0), (0, 180), (320, 180))] if out else []
+        ok('ウォーターマーク（敷き詰め）：画面の四方すべてに文字が入る', out and min(quads) > 200, (st, quads))
+
+        # 変換を重ねるとタブのメモリが溜まるので、ここで真っさらなブラウザにする
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+        # --- 画面を切り抜く -----------------------------------------------------------
+        await page.click('[data-id="q-crop"]')
+        await page.select_option('#optCropAspect', '9:16'); await page.select_option('#optCropScale', '100')
+        await page.set_input_files('#fileInput', media['odd'])
+        await page.wait_for_selector('#cropBox:not([hidden])', timeout=30000)
+        await page.locator('#cropBox').scroll_into_view_if_needed()
+        await page.wait_for_timeout(300)
+        stage = await page.locator('#pvStage').bounding_box()
+        box = await page.locator('#cropBox').bounding_box()
+        ok('切り抜き：プレビューに 9:16 の枠を中央に表示', abs(box['width'] / box['height'] - 9 / 16) < 0.02
+           and abs((box['x'] + box['width'] / 2) - (stage['x'] + stage['width'] / 2)) < 3, (stage, box))
+        await page.mouse.move(box['x'] + 20, box['y'] + 20); await page.mouse.down()
+        await page.mouse.move(stage['x'] - 50, box['y'] + 20, steps=6); await page.mouse.up()
+        ok('切り抜き：枠をドラッグで左端へ動かせる', await page.evaluate("Number(optCropX.value)") == 0)
+        out, st = await convert(page, media['odd'], 'q-crop', {'#optEnd': '2'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        left = pixels(out, 10, 100, 4, 4) if out else b''
+        ok('切り抜き：641x361 → 202x360（9:16・偶数）、左端の赤い帯が入る', out and (v.get('width'), v.get('height')) == (202, 360) and is_red(left),
+           (st, v.get('width'), v.get('height'), left[:6]))
+        out, st = await convert(page, media['photo_jpg'], 'q-crop', {'#optCropAspect': '1:1', '#optEnd': ''})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('切り抜き：写真（JPEG）を正方形に → 360x360 の JPEG', out and out.endswith('.jpg') and (v.get('width'), v.get('height')) == (360, 360), (st, v.get('width')))
+
+        # --- つなげる ---------------------------------------------------------------
+        await page.click('#clearBtn')
+        await page.click('[data-id="q-concat"]')
+        await page.set_input_files('#fileInput', [media['noaudio'], media['plain_mp3'], media['portrait']])
+        ok('つなげる：順番を入れ替えるボタンを表示', await page.locator('.job-move button').first.is_visible())
+        await page.locator('.job').nth(2).locator('[data-icon="arrow-up"]').click()
+        await page.locator('.job').nth(1).locator('[data-icon="arrow-up"]').click()
+        order = await page.eval_on_selector_all('.job .job-name', 'x => x.map(e => e.textContent)')
+        ok('つなげる：↑ で順番を入れ替えられる', order == ['portrait.mp4', 'noaudio.mp4', 'plain-song.mp3'], order)
+        await page.click('#runBtn')
+        await page.wait_for_function("[...document.querySelectorAll('.job')].every(j => ['done','error'].includes(j.dataset.state))", timeout=300000)
+        sts = await page.eval_on_selector_all('.job .job-status', 'x => x.map(e => e.textContent)')
+        out = None
+        if await page.query_selector('.job a.dl'):
+            b64 = await page.evaluate("""async () => { const u = new Uint8Array(await (await fetch(document.querySelector('.job a.dl').href)).arrayBuffer());
+              let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); }""")
+            out = os.path.join(WORK, 'joined.mp4')
+            with open(out, 'wb') as f:
+                f.write(base64.b64decode(b64))
+        info = probe(out) if out else None
+        v = streams(info, 'video')[0] if info else {}
+        d = float(info['format']['duration']) if info else 0
+        ok('つなげる：縦長 2 秒＋音声なし 6 秒＋MP3 4 秒 → 1 本・約 12 秒・大きさは 1 本目（720x1280）・音声あり',
+           out and (v.get('width'), v.get('height')) == (720, 1280) and abs(d - 12) < 0.3 and streams(info, 'audio'), (sts, d, v.get('width')))
+        ok('つなげる：2 件目以降は 1 件目の結果にまとめたと表示', len(sts) == 3 and all('まとめました' in x for x in sts[1:]), sts)
+        out, st = await convert(page, [media['plain_mp3'], media['cover_mp3']], 'q-concat')
+        d = float(probe(out)['format']['duration']) if out else 0
+        ok('つなげる：音声だけなら MP3（4 秒＋4 秒）', out and out.endswith('.mp3') and abs(d - 8) < 0.3, (st, d))
+        await page.click('#clearBtn')
+        DIALOGS.clear()
+        await page.set_input_files('#fileInput', media['odd'])
+        await page.click('#runBtn')
+        await page.wait_for_timeout(500)
+        st = await page.eval_on_selector('.job', 'e => e.dataset.state')
+        ok('つなげる：1 つだけでは実行せずに案内する', st == 'pending' and any('2 つ以上' in x for x in DIALOGS), (st, DIALOGS))
+
+        # 変換を重ねるとタブのメモリが溜まるので、ここで真っさらなブラウザにする
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+        # --- 音声を差し替える・BGM ---------------------------------------------------------
+        out, st = await convert(page, media['noaudio'], 'q-audio', {'#optAudioFile': media['plain_mp3'], '#optAudioMode': 'replace', '#optBgmLoop': True})
+        info = probe(out) if out else None
+        a = streams(info, 'audio')[0] if info else {}
+        v = streams(info, 'video')[0] if info else {}
+        ok('音声の差し替え：音声なし 6 秒の動画に 4 秒の MP3 を繰り返して入れる（映像は再エンコードしない）',
+           out and abs(float(a.get('duration', 0)) - 6) < 0.3 and (v.get('width'), v.get('codec_name')) == (320, 'h264'), (st, a.get('duration')))
+        log = await page.eval_on_selector('#log', 'e => e.textContent')
+        ok('音声の差し替え：映像は -c:v copy', '-c:v copy' in log.split('$ ffmpeg')[-1])
+        out, st = await convert(page, media['portrait'], 'q-audio', {'#optAudioFile': media['plain_mp3'], '#optAudioMode': 'mix', '#optBgmVolume': '30'})
+        info = probe(out) if out else None
+        ok('BGM：元の音声に重ねて、長さは動画（2 秒）のまま', out and streams(info, 'audio') and abs(float(info['format']['duration']) - 2) < 0.2, st)
+
+        # --- 字幕 -----------------------------------------------------------------------
+        out, st = await convert(page, media['odd'], 'q-subs', {'#optSubFile': media['srt'], '#optSubMode': 'soft'})
+        srt = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', out, '-map', '0:s:0', '-f', 'srt', '-'], capture_output=True, text=True).stdout if out else ''
+        ok('字幕（追加）：Shift_JIS の SRT を読み、字幕トラックとして入れる（書式タグは外す）',
+           out and 'こんにちは、字幕です' in srt and 'Second' in srt and '<i>' not in srt, (st, srt[:80]))
+        out, st = await convert(page, media['black'], 'q-subs', {'#optSubFile': media['srt'], '#optSubMode': 'burn'})
+        on = max(pixels(out, 0, 300, 640, 50, t=1) or b'\0') if out else 0
+        off = max(pixels(out, 0, 300, 640, 50, t=1.8) or b'\xff') if out else 255
+        ok('字幕（焼き込み）：表示する時間だけ、下のほうに白い文字が入る', out and on > 200 and off < 40, (st, on, off))
 
         # 保存されていたカスタム引数は、このページで初めて実行する前に中身を見せて確認する
         await page.evaluate("""() => localStorage.setItem('kantan-henkan.mypresets', JSON.stringify([{ id: 'c1', name: 'stored-custom',
