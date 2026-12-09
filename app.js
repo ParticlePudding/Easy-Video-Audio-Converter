@@ -261,7 +261,31 @@ const FORMATS = [
 // 文字も画像も、ブラウザで透過 PNG にしてから 2 つめの入力として重ねる（文字はフォントを同梱せず、端末のフォントで描く）
 // 大きさは動画（画像）の幅に対する割合、余白は短い辺の 3%
 const WM_MARGIN = 'min(W,H)*0.03';
-const WM_POS = { br: ['W-w-M', 'H-h-M'], bl: ['M', 'H-h-M'], tr: ['W-w-M', 'M'], tl: ['M', 'M'], c: ['(W-w)/2', '(H-h)/2'] };
+// 自由（free）は、プレビューでドラッグした位置（空いている幅・高さに対する割合 FX・FY）
+const WM_POS = {
+  br: ['W-w-M', 'H-h-M'], bl: ['M', 'H-h-M'], tr: ['W-w-M', 'M'], tl: ['M', 'M'], c: ['(W-w)/2', '(H-h)/2'],
+  free: ['(W-w)*FX', '(H-h)*FY'],
+};
+// 位置の式を計算する（プレビュー用。ffmpeg の overlay と同じ式）
+function wmPlace(pos, W, H, w, h, fx, fy) {
+  const M = Math.min(W, H) * 0.03;
+  const [ex, ey] = WM_POS[pos] || WM_POS.br;
+  const vars = { W, H, w, h, M, FX: fx, FY: fy };
+  return [evalWm(ex, vars), evalWm(ey, vars)];
+}
+// 上の式に出てくる形だけを計算する（eval は使わない。CSP でも禁止している）
+function evalWm(e, v) {
+  switch (e) {
+    case 'W-w-M': return v.W - v.w - v.M;
+    case 'H-h-M': return v.H - v.h - v.M;
+    case 'M': return v.M;
+    case '(W-w)/2': return (v.W - v.w) / 2;
+    case '(H-h)/2': return (v.H - v.h) / 2;
+    case '(W-w)*FX': return (v.W - v.w) * v.FX;
+    case '(H-h)*FY': return (v.H - v.h) * v.FY;
+    default: return 0;
+  }
+}
 const WM_SIZES = ['5', '10', '15', '20', '30', '40'];
 const WM_OPACITY = ['100', '80', '60', '40', '20'];
 const WM_TEXT_MAX = 60;
@@ -272,7 +296,8 @@ const WM_NAME = '__kantan_watermark__.png';   // マウント先での名前（�
 const WATERMARK = {
   id: 'q-watermark', icon: 'stamp', label: '@q-watermark.label', desc: '@q-watermark.desc', video: true,
   ext: null, mime: '', opts: ['trim', 'wm', 'crf', 'abr', 'mute'],
-  defaults: { wmPos: 'br', wmSize: '15', wmOpacity: '80', crf: '23', abr: '160k', mute: false },
+  // 位置・大きさ・不透明度は初期値に戻さない（プレビューで決めた位置を、カードを選び直しても消さない）
+  defaults: { crf: '23', abr: '160k', mute: false },
   watermark: true,
   // 動画は MP4、画像は同じ形式（JPEG は PNG で書き出してからブラウザで JPEG にする）
   outExt: (o, info, fileName) => WM_IMAGE_OUT[extOf(fileName)] || 'mp4',
@@ -280,7 +305,8 @@ const WATERMARK = {
   post: (blob, ext) => (ext === 'jpg' ? reencodeImage(blob, 'image/jpeg', 0.92) : blob),
   args: (o, info) => {
     const image = info.outExt !== 'mp4';
-    const [x, y] = (WM_POS[o.wmPos] || WM_POS.br).map((v) => v.replaceAll('M', WM_MARGIN));
+    const fx = (Number(o.wmX) || 0) / 1000, fy = (Number(o.wmY) || 0) / 1000;
+    const [x, y] = (WM_POS[o.wmPos] || WM_POS.br).map((v) => v.replace('FX', fx).replace('FY', fy).replaceAll('M', WM_MARGIN));
     const alpha = (Number(o.wmOpacity) || 100) / 100;
     const fc = [
       `[1:v]format=rgba${alpha < 1 ? `,colorchannelmixer=aa=${alpha}` : ''}[wm0]`,
@@ -361,6 +387,8 @@ const el = {
   crfOut: $('crfOut'),
   fast: $('optFast'),
   wmImage: $('optWmImage'),
+  wmPreviewEmpty: $('wmPreviewEmpty'), wmPreviewFile: $('wmPreviewFile'), wmStage: $('wmStage'), wmVideo: $('wmVideo'),
+  wmImg: $('wmImg'), wmMark: $('wmMark'), wmSeekRow: $('wmSeekRow'), wmSeek: $('wmSeek'), wmTime: $('wmTime'), wmNoPlay: $('wmNoPlay'),
   run: $('runBtn'), cancel: $('cancelBtn'), srStatus: $('srStatus'), clear: $('clearBtn'), queue: $('queue'), log: $('log'),
 };
 // オプション欄（キー → input 要素）
@@ -370,6 +398,7 @@ const FIELDS = {
   splitBy: $('optSplitBy'), splitTime: $('optSplitTime'), splitCount: $('optSplitCount'), splitExact: $('optSplitExact'),
   rotate: $('optRotate'), speed: $('optSpeed'), volume: $('optVolume'), stripMeta: $('optStripMeta'),
   wmKind: $('optWmKind'), wmText: $('optWmText'), wmPos: $('optWmPos'), wmSize: $('optWmSize'), wmOpacity: $('optWmOpacity'),
+  wmX: $('optWmX'), wmY: $('optWmY'),
   longEdge: $('optLongEdge'), vfps: $('optVfps'), imgQuality: $('optImgQ'),
 };
 const FIELD_DEFAULTS = {};
@@ -537,10 +566,161 @@ function updateSelectionUI() {
   if (autoOpt.hidden && FIELDS.longEdge.value === 'auto') FIELDS.longEdge.value = '';
   const my = myPresets.find((m) => m.id === selection.my);
   el.selected.textContent = my ? t('selected.my', { name: my.name }) : (p.icon ? tr(p.label) : `${tr(p.label)} (${tr(p.sub)})`);
+  if (p.watermark) { refreshWmPreview(); scheduleWmMark(0); }
 }
+
+// ---------------------------------------------------------------------------
+// ウォーターマークのプレビュー：キューのファイルを表示し、作業者が選んだ場面に透かしを重ねて見せる。
+// 透かしは変換に使うのと同じ画像（makeWatermark）を、同じ大きさ・位置・不透明度の計算で置く。
+// ドラッグ（または矢印キー）で動かすと、位置は「自由」になり、空いている幅・高さに対する割合で保存する
+// ---------------------------------------------------------------------------
+const wmPv = { job: null, mediaUrl: null, markUrl: null, timer: 0, seq: 0 };
+const isImageFile = (f) => (f.type || '').startsWith('image/') || !!WM_IMAGE_OUT[extOf(f.name)];
+const isVideoFile = (f) => (f.type || '').startsWith('video/') || VIDEO_EXTS.includes(extOf(f.name));
+
+function refreshWmPreview() {
+  if (!byId(selection.preset)?.watermark) return;
+  const list = jobs.filter((j) => isImageFile(j.file) || isVideoFile(j.file));
+  // ファイルが複数あれば、どれで確かめるか選べるようにする
+  el.wmPreviewFile.hidden = list.length < 2;
+  el.wmPreviewFile.replaceChildren(...list.map((j) => {
+    const opt = document.createElement('option');
+    opt.value = String(j.id);
+    opt.textContent = j.file.name;
+    return opt;
+  }));
+  const job = list.find((j) => j === wmPv.job) || list[0] || null;
+  if (job) el.wmPreviewFile.value = String(job.id);
+  el.wmPreviewEmpty.hidden = !!job;
+  if (job !== wmPv.job) showWmMedia(job);
+}
+el.wmPreviewFile.addEventListener('change', () => {
+  showWmMedia(jobs.find((j) => String(j.id) === el.wmPreviewFile.value) || null);
+});
+
+function showWmMedia(job) {
+  wmPv.job = job;
+  if (wmPv.mediaUrl) URL.revokeObjectURL(wmPv.mediaUrl);
+  wmPv.mediaUrl = null;
+  el.wmVideo.removeAttribute('src');
+  el.wmImg.removeAttribute('src');
+  el.wmStage.hidden = el.wmVideo.hidden = el.wmImg.hidden = el.wmSeekRow.hidden = el.wmNoPlay.hidden = true;
+  if (!job) return;
+  wmPv.mediaUrl = URL.createObjectURL(job.file);
+  const media = isImageFile(job.file) ? el.wmImg : el.wmVideo;
+  const shown = () => { if (wmPv.job !== job) return; el.wmStage.hidden = media.hidden = false; layoutWmMark(); };
+  const failed = () => { if (wmPv.job !== job) return; el.wmStage.hidden = true; el.wmSeekRow.hidden = true; el.wmNoPlay.hidden = false; };
+  if (media === el.wmImg) {
+    el.wmImg.onload = shown;
+    el.wmImg.onerror = failed;
+    el.wmImg.src = wmPv.mediaUrl;
+    return;
+  }
+  el.wmVideo.onerror = failed;
+  el.wmVideo.onloadedmetadata = () => {
+    if (wmPv.job !== job) return;
+    if (!el.wmVideo.videoWidth) { failed(); return; }   // 映像のないファイル
+    el.wmSeekRow.hidden = false;
+    // 最初のフレームは黒や真っ白のことが多いので、少し進んだ場面から始める（作業者がスライダーで選び直せる）
+    seekWm(Number(el.wmSeek.value));
+  };
+  el.wmVideo.onseeked = shown;
+  el.wmVideo.src = wmPv.mediaUrl;
+}
+
+function seekWm(v) {
+  const d = el.wmVideo.duration;
+  if (!Number.isFinite(d) || d <= 0) return;
+  const tm = Math.min(d - 0.001, (d * v) / 1000);
+  el.wmVideo.currentTime = Math.max(0, tm);
+  const m = Math.floor(tm / 60);
+  el.wmTime.textContent = `${m}:${(tm - m * 60).toFixed(1).padStart(4, '0')}`;
+}
+el.wmSeek.addEventListener('input', () => seekWm(Number(el.wmSeek.value)));
+
+// 透かしの画像を作り直す（文字の入力中は間引く）
+function scheduleWmMark(delay) {
+  clearTimeout(wmPv.timer);
+  wmPv.timer = setTimeout(updateWmMark, delay);
+}
+async function updateWmMark() {
+  if (!byId(selection.preset)?.watermark) return;
+  const seq = ++wmPv.seq;
+  let blob = null;
+  try { blob = await makeWatermark(readWmOptions()); } catch { /* 文字が空・画像が未選択：透かしは出さない */ }
+  if (seq !== wmPv.seq) return;   // その間に設定が変わった
+  if (wmPv.markUrl) URL.revokeObjectURL(wmPv.markUrl);
+  wmPv.markUrl = blob ? URL.createObjectURL(blob) : null;
+  el.wmMark.hidden = !blob;
+  if (!blob) { el.wmMark.removeAttribute('src'); return; }
+  el.wmMark.onload = layoutWmMark;
+  el.wmMark.src = wmPv.markUrl;
+}
+function readWmOptions() {
+  const f = getFieldValues();
+  return { wmKind: f.wmKind, wmText: (cleanOption('wmText', f.wmText) ?? '').trim() };
+}
+
+// 透かしを、変換と同じ計算で置く（表示の大きさに合わせて縮尺する）
+function layoutWmMark() {
+  const media = el.wmImg.hidden ? el.wmVideo : el.wmImg;
+  const W = media.clientWidth, H = media.clientHeight;
+  const nw = el.wmMark.naturalWidth, nh = el.wmMark.naturalHeight;
+  if (!W || !H || !nw || !nh || el.wmMark.hidden) return;
+  const w = (W * (Number(FIELDS.wmSize.value) || 15)) / 100;
+  const h = (w * nh) / nw;
+  const [x, y] = wmPlace(FIELDS.wmPos.value, W, H, w, h, Number(FIELDS.wmX.value) / 1000, Number(FIELDS.wmY.value) / 1000);
+  Object.assign(el.wmMark.style, {
+    width: `${w}px`, height: `${h}px`, left: `${x}px`, top: `${y}px`,
+    opacity: String((Number(FIELDS.wmOpacity.value) || 100) / 100),
+  });
+}
+new ResizeObserver(() => layoutWmMark()).observe(el.wmStage);
+for (const k of ['wmSize', 'wmOpacity', 'wmPos']) FIELDS[k].addEventListener('change', layoutWmMark);
+
+// 透かしを動かす：位置を「自由」にして、空いている幅・高さに対する割合（0〜1000）で覚える
+function moveWmMark(x, y) {
+  const media = el.wmImg.hidden ? el.wmVideo : el.wmImg;
+  const W = media.clientWidth, H = media.clientHeight;
+  const w = el.wmMark.offsetWidth, h = el.wmMark.offsetHeight;
+  const fx = W > w ? Math.min(1, Math.max(0, x / (W - w))) : 0;
+  const fy = H > h ? Math.min(1, Math.max(0, y / (H - h))) : 0;
+  FIELDS.wmPos.value = 'free';
+  FIELDS.wmX.value = String(Math.round(fx * 1000));
+  FIELDS.wmY.value = String(Math.round(fy * 1000));
+  layoutWmMark();
+}
+el.wmMark.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  el.wmMark.setPointerCapture(e.pointerId);
+  const start = { x: e.clientX, y: e.clientY, left: el.wmMark.offsetLeft, top: el.wmMark.offsetTop };
+  const move = (ev) => moveWmMark(start.left + ev.clientX - start.x, start.top + ev.clientY - start.y);
+  const up = () => {
+    el.wmMark.removeEventListener('pointermove', move);
+    el.wmMark.removeEventListener('pointerup', up);
+    el.wmMark.removeEventListener('pointercancel', up);
+    saveState();
+  };
+  el.wmMark.addEventListener('pointermove', move);
+  el.wmMark.addEventListener('pointerup', up);
+  el.wmMark.addEventListener('pointercancel', up);
+});
+el.wmMark.addEventListener('keydown', (e) => {
+  const step = e.shiftKey ? 10 : 1;
+  const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+  if (!d) return;
+  e.preventDefault();
+  moveWmMark(el.wmMark.offsetLeft + d[0], el.wmMark.offsetTop + d[1]);
+  saveState();
+});
 
 FIELDS.splitBy.addEventListener('change', () => updateSelectionUI());
 FIELDS.wmKind.addEventListener('change', () => updateSelectionUI());
+// ウォーターマークの設定を変えたら、プレビューの透かしを作り直す（文字の入力中は少し待ってから）
+for (const k of ['wmKind', 'wmText', 'wmSize', 'wmOpacity', 'wmPos']) {
+  FIELDS[k].addEventListener(k === 'wmText' ? 'input' : 'change', () => scheduleWmMark(k === 'wmText' ? 250 : 0));
+}
+el.wmImage.addEventListener('change', () => scheduleWmMark(0));
 for (const input of Object.values(FIELDS)) {
   input.addEventListener('input', () => { el.crfOut.textContent = FIELDS.crf.value; saveState(); });
   input.addEventListener('change', saveState);
@@ -594,6 +774,7 @@ function cleanOption(k, v) {
     case 'wmPos': return typeof v === 'string' && own(WM_POS, v) ? v : undefined;
     case 'wmSize': return WM_SIZES.includes(String(v)) ? String(v) : undefined;
     case 'wmOpacity': return WM_OPACITY.includes(String(v)) ? String(v) : undefined;
+    case 'wmX': case 'wmY': return intIn(v, 0, 1000) ? String(v) : undefined;
     case 'customExt': { const s = String(v).toLowerCase().replace(/^\./, ''); return CUSTOM_EXTS.includes(s) ? s : undefined; }
     case 'custom': { const s = String(v).replace(/[ \t\r\n]+/g, ' ').trim(); return s.length <= 1000 && !checkCustomArgs(s) ? s : undefined; }
     default: return undefined;
@@ -814,6 +995,7 @@ function addFiles(fileList) {
   }
   refreshQueueEmpty();
   updateRunButton();
+  refreshWmPreview();
 }
 
 el.fileInput.addEventListener('change', () => {
@@ -922,6 +1104,7 @@ function removeJob(job) {
   jobs.splice(jobs.indexOf(job), 1);
   refreshQueueEmpty();
   updateRunButton();
+  refreshWmPreview();
 }
 
 function refreshQueueEmpty() {
@@ -989,6 +1172,8 @@ function readOptions() {
     wmPos: cleanOption('wmPos', f.wmPos) || 'br',
     wmSize: cleanOption('wmSize', f.wmSize) || '15',
     wmOpacity: cleanOption('wmOpacity', f.wmOpacity) || '80',
+    wmX: Number(cleanOption('wmX', f.wmX) ?? 500),
+    wmY: Number(cleanOption('wmY', f.wmY) ?? 500),
   };
 }
 

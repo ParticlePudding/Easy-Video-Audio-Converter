@@ -568,7 +568,46 @@ async def main():
         v = streams(probe(out), 'video')[0] if out else {}
         ok('ウォーターマーク：JPEG の写真は JPEG のまま（同じ大きさ）', out and out.endswith('.jpg') and v.get('codec_name') == 'mjpeg'
            and (v.get('width'), v.get('height')) == (640, 360), (st, v.get('codec_name'), v.get('width')))
+        # プレビュー：選んだ場面に透かしを重ねて表示し、ドラッグした位置で書き出す
+        await page.click('#clearBtn')
+        await page.click('[data-id="q-watermark"]')
+        await page.select_option('#optWmKind', 'image')
+        await page.set_input_files('#optWmImage', media['wm_red'])
+        await page.select_option('#optWmSize', '20'); await page.select_option('#optWmOpacity', '100'); await page.select_option('#optWmPos', 'br')
+        await page.fill('#optEnd', '2')
+        await page.set_input_files('#fileInput', media['odd'])
+        await page.wait_for_selector('#wmMark:not([hidden])', timeout=30000)
+        await page.wait_for_selector('#wmSeekRow:not([hidden])', timeout=30000)
+        await page.locator('#wmMark').scroll_into_view_if_needed()
+        await page.wait_for_timeout(300)
+        stage = await page.locator('#wmStage').bounding_box()
+        mark = await page.locator('#wmMark').bounding_box()
+        # 右下（余白 3%）に、表示の幅の 20% で置かれている
+        ok('プレビュー：透かしを右下に、表示の幅の 20% で重ねる', abs(mark['width'] - stage['width'] * 0.2) < 2
+           and abs((stage['x'] + stage['width']) - (mark['x'] + mark['width']) - min(stage['width'], stage['height']) * 0.03) < 2, (stage, mark))
+        await page.mouse.move(mark['x'] + 5, mark['y'] + 5); await page.mouse.down()
+        await page.mouse.move(stage['x'] + 5, stage['y'] + 5, steps=6); await page.mouse.up()
+        pos = await page.evaluate("[optWmPos.value, Number(optWmX.value), Number(optWmY.value)]")
+        ok('プレビュー：ドラッグすると位置が「自由」になり、左上の端まで動かせる', pos[0] == 'free' and pos[1] <= 5 and pos[2] <= 5, pos)
+        await page.focus('#wmMark')
+        for _ in range(3): await page.keyboard.press('Shift+ArrowRight')
+        pos = await page.evaluate("[optWmPos.value, Number(optWmX.value)]")
+        ok('プレビュー：矢印キーでも動かせる', pos[0] == 'free' and pos[1] > 0, pos)
+        fx = pos[1] / 1000
+        await page.click('#runBtn')
+        await page.wait_for_function("['done','error'].includes(document.querySelector('.job').dataset.state)", timeout=120000)
+        b64 = await page.evaluate("""async () => { const u = new Uint8Array(await (await fetch(document.querySelector('.job a.dl').href)).arrayBuffer());
+          let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); }""")
+        out = os.path.join(WORK, 'wm-free.mp4')
+        with open(out, 'wb') as f:
+            f.write(base64.b64decode(b64))
+        x0 = round((640 - 128) * fx)
+        ok('プレビューで決めた位置のとおりに書き出す（左上寄り・透かしの中は赤、元の右下は元のまま）',
+           is_red(pixels(out, x0 + 60, 30, 4, 4)) and not is_red(pixels(out, 560, 310, 4, 4)), (fx, pixels(out, x0 + 60, 30, 2, 2)))
+        await page.select_option('#optWmPos', 'br')
+
         DIALOGS.clear()
+        await page.select_option('#optWmKind', 'text')
         await page.fill('#optWmText', '')
         await page.click('#clearBtn')
         await page.set_input_files('#fileInput', media['black'])

@@ -207,7 +207,9 @@
               <option value="tr" data-i18n="wmPos.tr">右上</option>
               <option value="tl" data-i18n="wmPos.tl">左上</option>
               <option value="c" data-i18n="wmPos.c">中央</option>
+              <option value="free" data-i18n="wmPos.free">自由（プレビューで指定）</option>
             </select>
+            <input id="optWmX" type="hidden" value="500"><input id="optWmY" type="hidden" value="500">
           </label>
           <label class="field" data-for="wm"><span data-i18n="opt.wmSize">大きさ（幅に対する割合）</span>
             <select id="optWmSize">
@@ -228,6 +230,20 @@
               <option value="20">20%</option>
             </select>
           </label>
+          <div class="field wide wm-preview" data-for="wm">
+            <span data-i18n="opt.wmPreview">プレビュー（ウォーターマークをドラッグすると位置を自由に決められます）</span>
+            <p id="wmPreviewEmpty" class="hint" data-i18n="wmPreview.empty">ファイルを追加すると、ここで仕上がりを確かめられます</p>
+            <select id="wmPreviewFile" data-i18n-aria-label="wmPreview.file" aria-label="プレビューするファイル" hidden></select>
+            <div id="wmStage" class="wm-stage" hidden>
+              <video id="wmVideo" muted playsinline preload="auto" hidden></video>
+              <img id="wmImg" alt="" hidden>
+              <img id="wmMark" class="wm-mark" alt="" tabindex="0" role="img" data-i18n-aria-label="wmPreview.mark" aria-label="ウォーターマーク（ドラッグか矢印キーで移動）" hidden>
+            </div>
+            <label id="wmSeekRow" class="wm-seek" hidden><span data-i18n="wmPreview.time">確認する場面</span>
+              <input id="wmSeek" type="range" min="0" max="1000" value="250"><output id="wmTime"></output>
+            </label>
+            <p id="wmNoPlay" class="hint" data-i18n="wmPreview.noPlay" hidden>このファイルはブラウザで再生できないため、プレビューできません（位置の指定はそのまま使えます）</p>
+          </div>
           <label class="field check wide" data-for="fast">
             <input id="optFast" type="checkbox" checked> <span data-i18n="opt.fast">高速変換（WebCodecs）を使う</span>
             <span class="hint" data-i18n="opt.fast.hint">ブラウザ内蔵のエンコーダーで大幅に速く変換します。使えないファイルや環境では自動で通常の変換になります</span>

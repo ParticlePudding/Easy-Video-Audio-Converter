@@ -207,7 +207,9 @@
               <option value="tr" data-i18n="wmPos.tr">Top right</option>
               <option value="tl" data-i18n="wmPos.tl">Top left</option>
               <option value="c" data-i18n="wmPos.c">Center</option>
+              <option value="free" data-i18n="wmPos.free">Free (set in the preview)</option>
             </select>
+            <input id="optWmX" type="hidden" value="500"><input id="optWmY" type="hidden" value="500">
           </label>
           <label class="field" data-for="wm"><span data-i18n="opt.wmSize">Size (share of the width)</span>
             <select id="optWmSize">
@@ -228,6 +230,20 @@
               <option value="20">20%</option>
             </select>
           </label>
+          <div class="field wide wm-preview" data-for="wm">
+            <span data-i18n="opt.wmPreview">Preview (drag the watermark to place it anywhere)</span>
+            <p id="wmPreviewEmpty" class="hint" data-i18n="wmPreview.empty">Add a file to check the result here</p>
+            <select id="wmPreviewFile" data-i18n-aria-label="wmPreview.file" aria-label="File to preview" hidden></select>
+            <div id="wmStage" class="wm-stage" hidden>
+              <video id="wmVideo" muted playsinline preload="auto" hidden></video>
+              <img id="wmImg" alt="" hidden>
+              <img id="wmMark" class="wm-mark" alt="" tabindex="0" role="img" data-i18n-aria-label="wmPreview.mark" aria-label="Watermark (drag or use the arrow keys to move)" hidden>
+            </div>
+            <label id="wmSeekRow" class="wm-seek" hidden><span data-i18n="wmPreview.time">Frame to check</span>
+              <input id="wmSeek" type="range" min="0" max="1000" value="250"><output id="wmTime"></output>
+            </label>
+            <p id="wmNoPlay" class="hint" data-i18n="wmPreview.noPlay" hidden>This file cannot be played in the browser, so there is no preview (position settings still work)</p>
+          </div>
           <label class="field check wide" data-for="fast">
             <input id="optFast" type="checkbox" checked> <span data-i18n="opt.fast">Use fast conversion (WebCodecs)</span>
             <span class="hint" data-i18n="opt.fast.hint">Uses the encoder built into your browser, which is much faster. Falls back to the normal conversion when a file or browser is not supported</span>

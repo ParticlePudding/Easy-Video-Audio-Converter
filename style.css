@@ -833,3 +833,15 @@ html[data-redirecting] body { visibility: hidden; }
   button.theme-btn, .lang-suggest button { width: 44px; min-height: 44px; }
   .log summary, .log-pop summary { min-height: 44px; }
 }
+
+/* ウォーターマークのプレビュー：映像（画像）と同じ大きさの枠に、透かしを重ねて表示する */
+.wm-preview { gap: 8px; }
+.wm-stage { position: relative; display: inline-block; align-self: flex-start; max-width: 100%; line-height: 0;
+  background: #000; border-radius: 8px; overflow: hidden; touch-action: none; }
+.wm-stage video, .wm-stage > img:not(.wm-mark) { display: block; max-width: 100%; max-height: 50vh; width: auto; height: auto; }
+.wm-mark { position: absolute; left: 0; top: 0; cursor: grab; user-select: none; -webkit-user-drag: none; }
+.wm-mark:active { cursor: grabbing; }
+.wm-mark:focus-visible { outline: 2px dashed var(--md-primary); outline-offset: 2px; }
+.wm-seek { display: flex; align-items: center; gap: 8px; }
+.wm-seek input { flex: 1; }
+.wm-seek output { font-variant-numeric: tabular-nums; min-width: 5em; text-align: right; }
