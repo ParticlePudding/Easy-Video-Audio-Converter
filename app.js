@@ -640,11 +640,81 @@ const COMBINE = {
   combine: true,
 };
 
+// --- iPhone の写真（HEIC）を JPEG に ------------------------------------------------
+// ffmpeg.wasm（5.1）は HEIC を読めないので、ブラウザで読む。Safari などブラウザが読めればそれを、
+// 読めなければ libheif（vendor/libheif、LGPL-3.0）で読む。JPEG にするときに位置情報などの撮影情報は残らない
+const HEIC = {
+  id: 'q-heic', icon: 'file-image', label: '@q-heic.label', desc: '@q-heic.desc',
+  ext: 'jpg', mime: 'image/jpeg', opts: ['imgq'], defaults: { imgQuality: '90' },
+  browser: async (file, o) => {
+    const src = await decodeHeic(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = src.width;
+    canvas.height = src.height;
+    canvas.getContext('2d').drawImage(src, 0, 0);
+    src.close?.();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', (Number(o.imgQuality) || 90) / 100));
+    if (!blob) throw new LocalizedError('err.imageEncode');
+    return blob;
+  },
+};
+
+async function decodeHeic(file) {
+  // ブラウザが読める形式なら、そのまま（向きの情報も反映される）
+  try { return await createImageBitmap(file); } catch { /* 読めない → libheif */ }
+  const lib = await loadLibheif();
+  const decoder = new lib.HeifDecoder();
+  let images;
+  try { images = decoder.decode(new Uint8Array(await file.arrayBuffer())); } catch { images = null; }
+  if (!images?.length) throw new LocalizedError('err.heicBad');
+  try {
+    // 1 枚目（主画像）を使う。回転・反転の指定は libheif が反映する
+    const img = images[0];
+    const w = img.get_width(), h = img.get_height();
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    const data = ctx.createImageData(w, h);
+    await new Promise((resolve, reject) => img.display(data, (d) => (d ? resolve() : reject(new LocalizedError('err.heicBad')))));
+    ctx.putImageData(data, 0, 0);
+    return canvas;
+  } finally {
+    for (const img of images) img.free?.();
+  }
+}
+
+// libheif は使うときに初めて読み込む（約 1.5MB）。wasm は自分で取得して渡す
+let heifPromise = null;
+function loadLibheif() {
+  heifPromise ||= (async () => {
+    const base = new URL('./vendor/libheif/', import.meta.url);
+    const [wasmBinary] = await Promise.all([
+      fetch(new URL('libheif.wasm', base)).then((r) => { if (!r.ok) throw new Error(`HTTP ${r.status}: libheif.wasm`); return r.arrayBuffer(); }),
+      new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = new URL('libheif.js', base).href;
+        sc.onload = resolve;
+        sc.onerror = () => reject(new Error('libheif.js'));
+        document.head.appendChild(sc);
+      }),
+    ]);
+    return new Promise((resolve, reject) => {
+      const mod = globalThis.libheif({
+        wasmBinary,
+        onRuntimeInitialized: () => setTimeout(() => resolve(mod)),
+        onAbort: (e) => reject(new Error(`libheif: ${e}`)),
+      });
+    });
+  })().catch((e) => { heifPromise = null; throw e; });
+  return heifPromise;
+}
+
 QUICK.splice(1, 0, SPLIT, ADJUST);   // 「MP4に変換」の次に表示
-QUICK.push(COMBINE, CROP, AUDIO_SWAP, SUBS, WATERMARK);
+QUICK.push(COMBINE, CROP, AUDIO_SWAP, SUBS, WATERMARK, HEIC);
 const ALL = [...QUICK, ...FORMATS];
 // 「撮影情報（メタデータ）を削除」はカスタム以外のすべてで使える
-for (const p of ALL) if (p.id !== 'custom') p.opts.push('meta');
+for (const p of ALL) if (p.id !== 'custom' && !p.browser) p.opts.push('meta');
 for (const p of ALL) if (p.fast) p.opts.push('fast');
 const PRESET_INDEX = Object.fromEntries(ALL.map((p) => [p.id, p]));
 const byId = (id) => (typeof id === 'string' && own(PRESET_INDEX, id) ? PRESET_INDEX[id] : undefined);
@@ -1816,6 +1886,16 @@ function outputName(inName, ext) {
 }
 
 async function runJob(job, p, o) {
+  // ブラウザだけで変換するもの（HEIC）：ffmpeg を使わない
+  if (p.browser) {
+    setJob(job, 'running', 'job.converting', {}, 0);
+    const t0 = performance.now();
+    const blob = await p.browser(job.file, o);
+    job.url = URL.createObjectURL(blob);
+    setJob(job, 'done', 'job.done', { size: fmtSize(blob.size), sec: ((performance.now() - t0) / 1000).toFixed(1) }, 1);
+    showResult(job, outputName(job.file.name, p.ext), p.mime);
+    return;
+  }
   // 対応するプリセットでは、まず WebCodecs で高速に変換する（できなければ下の ffmpeg.wasm に進む）
   if (p.fast && fastOK && el.fast.checked && (await tryFast(job, p, o))) return;
   const ff = await loadEngine();

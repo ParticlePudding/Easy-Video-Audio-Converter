@@ -133,3 +133,22 @@ THIRD-PARTY NOTICES / 第三者ソフトウェアのライセンス表記
   同梱ファイル: vendor/lucide/*.svg（npm パッケージ lucide-static@1.88.0 の icons/ から、
   使うアイコンだけを改変せずに同梱）
   ソースコード: https://github.com/lucide-icons/lucide
+
+---------------------------------------------------------------------
+8. libheif / libde265（iPhone の写真（HEIC）の読み込みで使用）
+---------------------------------------------------------------------
+  libheif 1.23（libheif-js 1.23.7 の WebAssembly ビルド）
+    Copyright (c) struktur AG, Dirk Farin
+  libde265（libheif-js のビルドに含まれる HEVC デコーダー）
+    Copyright (c) struktur AG, Dirk Farin
+  License: GNU Lesser General Public License v3.0（LGPL-3.0）  →  licenses/libheif-LGPL.txt
+  同梱ファイル: vendor/libheif/libheif.js、vendor/libheif/libheif.wasm
+    （npm パッケージ libheif-js@1.23.7 の libheif-wasm/ から改変せずに同梱）
+  ソースコード: https://github.com/strukturag/libheif
+                https://github.com/strukturag/libde265
+                https://github.com/catdad-experiments/libheif-js（ビルド手順）
+
+  LGPL のライブラリは別のファイルとして読み込んでいるので、同じ名前のファイルを差し替えれば
+  利用者が改変・再ビルドしたものを使えます。
+  HEIC は HEVC（H.265）で圧縮されています。コーデックの特許については 5. と同じく、
+  このサイトは一切のライセンスを含みません。

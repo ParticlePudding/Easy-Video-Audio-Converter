@@ -37,6 +37,7 @@
 | 音声を差し替える・BGM | 別の音声ファイルで差し替える、または元の音声に重ねる（音量・繰り返しを指定）。長さは動画に合わせる。映像は MP4 に入れられる形式なら再エンコードしない |
 | 字幕を入れる | SRT・WebVTT（UTF-8 か Shift_JIS）を、字幕トラックとして追加（mov_text・速い）するか、映像に焼き込む。焼き込みは字幕をブラウザで透過 PNG にしてから重ねる（日本語も端末のフォントで描ける） |
 | ウォーターマークを入れる | 文字・ロゴ画像・その両方を、動画や画像に重ねる。位置（四隅・中央・プレビューでドラッグした位置・全面に敷き詰め）・大きさ（幅に対する 5〜40%）・不透明度、文字の書体（ゴシック・明朝）と色を指定。キューに入れたファイルのプレビューで、スライダーで選んだ場面に透かしを重ねて仕上がりを確かめられます（ブラウザで再生できない形式はプレビューなし）。動画は MP4（H.264 CRF 23 / AAC 160kbps）、画像は同じ形式（PNG・JPEG・WebP）で出力。文字はブラウザで透過 PNG にしてから重ねるので、日本語も端末のフォントで描けます（フォントは同梱していません） |
+| iPhone の写真（HEIC）を JPEG に | ブラウザが HEIC を読めればそれを（Safari など）、読めなければ libheif（WebAssembly・LGPL-3.0、使うときに初めて約 1.5MB を読み込む）で読み、JPEG（品質 90）にする。位置情報などの撮影情報は残らない。ffmpeg は使わない |
 
 ### 形式を指定（詳細）
 
@@ -173,6 +174,7 @@ Playwright + Chromium で、実際に変換して出力を ffprobe で検査し�
 - 失敗しやすいファイル：音声だけの WebM、長さの書かれていない WebM、とても小さい出力、キーフレームの少ない動画の分割、24fps の動画
 - 読み上げ（完了・失敗を role=status の領域に出す）、トリミングのキーボード操作
 - CSP を有効にしたままのエンジン読み込み・変換・書き出しと、CSP 違反が出ないこと（ほかのテストは操作のために CSP を外しています）
+- HEIC：libheif を読み込んで読むこと（壊れたファイルの案内）。本物の HEIC でも確かめるときは、環境変数 `HEIC_SAMPLE` にファイルのパスを入れて実行します（サンプルはリポジトリに含めていません）
 
 テストはまとまりごとに真っさらなブラウザ（localStorage・タブ・エンジン）で始まり、前のまとまりの状態には頼りません。
 
@@ -287,6 +289,11 @@ ffmpeg-core（Emscripten）の `tcp://` などのソケットは WebSocket で�
 ## 同梱ライブラリの更新
 
 ```sh
+# libheif（HEIC の読み込み。app.js の loadLibheif が使うときに読み込む）
+npm i libheif-js
+cp node_modules/libheif-js/libheif-wasm/libheif.js node_modules/libheif-js/libheif-wasm/libheif.wasm vendor/libheif/
+# → THIRD_PARTY_NOTICES.txt の 8. のバージョンも更新
+
 # ffmpeg.wasm（@ffmpeg/util は使っていない。読み込み処理は engine.js に自前で実装）
 npm i @ffmpeg/ffmpeg @ffmpeg/core
 cp node_modules/@ffmpeg/ffmpeg/dist/esm/*.js vendor/ffmpeg/

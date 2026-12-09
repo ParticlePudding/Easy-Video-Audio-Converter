@@ -246,7 +246,7 @@ async def main():
 
         # --- 画面 -------------------------------------------------------------
         n = await page.eval_on_selector_all('#quickList .card', 'x => x.length')
-        ok('よく使うカードは 15 枚', n == 15, n)
+        ok('よく使うカードは 16 枚', n == 16, n)
         # タブ：矢印キーで移動して開く、選択中だけが Tab キーで止まる、パネルと結び付いている
         await page.focus('#tab-quick')
         await page.keyboard.press('ArrowRight')
@@ -776,6 +776,25 @@ async def main():
         await wait_js(page, "['done','error'].includes(document.querySelector('.job')?.dataset.state)")
         st = await page.evaluate("[document.querySelector('.job').dataset.state, document.querySelector('.job .job-status').textContent]")
         ok('CSP 有効：エンジンを読み込んで変換できる', st[0] == 'done', st)
+        # HEIC：ブラウザが読めないファイルは libheif（使うときに読み込む）で読む。壊れたファイルは案内を出す
+        broken = os.path.join(WORK, 'broken.heic')
+        with open(broken, 'wb') as f:
+            f.write(os.urandom(2000))
+        await page.click('#clearBtn')
+        await page.click('[data-id="q-heic"]')
+        await page.set_input_files('#fileInput', broken)
+        await page.click('#runBtn')
+        await wait_js(page, "['done','error'].includes(document.querySelector('.job')?.dataset.state)")
+        st = await page.evaluate("[document.querySelector('.job .job-status').textContent, typeof globalThis.libheif]")
+        ok('CSP 有効：HEIC は libheif を読み込んで読む（壊れたファイルは案内）', st == ['HEIC の画像を読み込めませんでした', 'function'], st)
+        # 本物の HEIC で確かめるときは、環境変数 HEIC_SAMPLE にファイルのパスを入れる（リポジトリには含めない）
+        if os.environ.get('HEIC_SAMPLE'):
+            await page.click('#clearBtn')
+            await page.set_input_files('#fileInput', os.environ['HEIC_SAMPLE'])
+            await page.click('#runBtn')
+            await wait_js(page, "['done','error'].includes(document.querySelector('.job')?.dataset.state)")
+            st = await page.evaluate("[document.querySelector('.job').dataset.state, document.querySelector('.job a.dl')?.download]")
+            ok('HEIC を JPEG に変換できる（HEIC_SAMPLE）', st[0] == 'done' and st[1].endswith('.jpg'), st)
         await page.goto(URL + 'trim.html')
         await page.set_input_files('#fileInput', media['trimsrc'])
         await wait_js(page, "!document.getElementById('exportBtn').disabled")
