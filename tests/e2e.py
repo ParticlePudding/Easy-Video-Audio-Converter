@@ -107,6 +107,23 @@ def make_media():
     m['srt'] = os.path.join(WORK, 'subs-sjis.srt')
     with open(m['srt'], 'wb') as f:
         f.write('1\r\n00:00:00,500 --> 00:00:01,500\r\nこんにちは、字幕です\r\n\r\n2\r\n00:00:03,000 --> 00:00:04,000\r\n<i>Second</i>\r\n'.encode('shift_jis'))
+    # 大きい動画（長辺 2560px）・回転情報つきの縦動画（中身は横 640x360、表示は 360x640）・音声が途中までの動画
+    m['big_black'] = os.path.join(WORK, 'big-black.mp4')
+    ff('-f', 'lavfi', '-i', 'color=c=black:s=2560x1440:r=10:d=2', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', m['big_black'])
+    rot_src = os.path.join(WORK, 'rot-src.mp4')
+    ff('-f', 'lavfi', '-i', 'color=c=black:s=640x360:r=25:d=2', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', rot_src)
+    m['rot_black'] = os.path.join(WORK, 'rotated-black.mp4')
+    ff('-display_rotation', '90', '-i', rot_src, '-c', 'copy', m['rot_black'])
+    m['short_audio'] = os.path.join(WORK, 'short-audio.mp4')
+    ff('-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=25:duration=6', '-f', 'lavfi', '-i', 'sine=frequency=220:duration=3',
+       '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', m['short_audio'])
+    # 白地に 1px の赤い線の PNG（ウォーターマークで色がにじまないか）
+    m['red_line'] = os.path.join(WORK, 'red-line.png')
+    ff('-f', 'lavfi', '-i', 'color=c=white:s=320x180', '-vf', 'drawbox=x=10:y=50:w=300:h=1:color=red@1:t=fill', '-frames:v', '1', m['red_line'])
+    # UTF-16（BOM 付き）の WebVTT。文字参照とタグ入り
+    m['vtt16'] = os.path.join(WORK, 'subs-utf16.vtt')
+    with open(m['vtt16'], 'wb') as f:
+        f.write('\ufeffWEBVTT\n\n00:00.500 --> 00:01.500\nA &amp; B &lt;3 <b>bold</b>\n'.encode('utf-16-le'))
     m['photo_jpg'] = os.path.join(WORK, 'photo.jpg')
     ff('-f', 'lavfi', '-i', 'testsrc2=size=640x360', '-frames:v', '1', m['photo_jpg'])
     return m
@@ -597,6 +614,8 @@ async def main():
         for _ in range(3): await page.keyboard.press('Shift+ArrowRight')
         pos = await page.evaluate("[optWmPos.value, Number(optWmX.value)]")
         ok('プレビュー：矢印キーでも動かせる', pos[0] == 'free' and pos[1] > 0, pos)
+        sr = await page.evaluate("document.getElementById('srStatus').textContent")
+        ok('プレビュー：動かした位置を読み上げる', sr.startswith('位置：左から'), sr)
         fx = pos[1] / 1000
         await page.click('#runBtn')
         await page.wait_for_function("['done','error'].includes(document.querySelector('.job').dataset.state)", timeout=120000)
@@ -722,6 +741,52 @@ async def main():
         off = max(pixels(out, 0, 300, 640, 50, t=1.8) or b'\xff') if out else 255
         ok('字幕（焼き込み）：表示する時間だけ、下のほうに白い文字が入る', out and on > 200 and off < 40, (st, on, off))
 
+        # --- 大きい・縦・長さの合わない入力（2 回目のレビューの回帰） ------------------------
+        await ctx.close()
+        ctx = await b.new_context(bypass_csp=True, locale='ja-JP')
+        page = await fresh_page(ctx)
+        out, st = await convert(page, media['big_black'], 'q-subs', {'#optSubFile': media['srt'], '#optSubMode': 'burn'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        text = max(pixels(out, 900, 1250, 760, 160, t=1) or b'\0') if out else 0
+        topleft = max(pixels(out, 0, 0, 800, 400, t=1) or b'\xff') if out else 255
+        ok('字幕の焼き込み：長辺 2560px の動画でも、下の中央に映像の大きさで入る', out and v.get('width') == 2560 and text > 200 and topleft < 40,
+           (st, v.get('width'), text, topleft))
+        out, st = await convert(page, media['rot_black'], 'q-subs', {'#optSubFile': media['srt'], '#optSubMode': 'burn'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        text = max(pixels(out, 20, 540, 320, 90, t=1) or b'\0') if out else 0
+        ok('字幕の焼き込み：回転情報つきの縦動画は 360x640 になり、下に入る', out and (v.get('width'), v.get('height')) == (360, 640) and text > 200,
+           (st, v.get('width'), v.get('height'), text))
+        out, st = await convert(page, media['rot_black'], 'q-crop', {'#optCropAspect': '1:1', '#optCropScale': '100', '#optEnd': ''})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('切り抜き：回転情報つきの縦動画を正方形に → 360x360', out and (v.get('width'), v.get('height')) == (360, 360), (st, v.get('width'), v.get('height')))
+        out, st = await convert(page, media['rot_black'], 'q-watermark', {'#optWmKind': 'image', '#optWmImage': media['wm_red'], '#optWmPos': 'tl',
+                                                                          '#optWmSize': '20', '#optWmOpacity': '100'})
+        v = streams(probe(out), 'video')[0] if out else {}
+        ok('ウォーターマーク：回転情報つきの縦動画も、表示の向き（360x640）の左上に入る',
+           out and (v.get('width'), v.get('height')) == (360, 640) and is_red(pixels(out, 30, 20, 4, 4)), (st, v.get('width')))
+        out, st = await convert(page, media['red_line'], 'q-watermark', {'#optWmPos': 'br'})
+        line = pixels(out, 100, 50, 1, 1, t=0) if out else b''
+        above = pixels(out, 100, 48, 1, 1, t=0) if out else b''
+        ok('ウォーターマーク：PNG の細い色の線がにじまない（RGB のまま合成）',
+           out and line[0] > 230 and line[1] < 30 and line[2] < 30 and min(above) > 240, (st, list(line), list(above)))
+        long_text = '透かし' * 20
+        out, st = await convert(page, media['black'], 'q-watermark', {'#optWmKind': 'text', '#optWmText': long_text, '#optWmPos': 'br', '#optWmSize': '40'})
+        right = max(pixels(out, 590, 330, 38, 30) or b'\0') if out else 0
+        ok('ウォーターマーク：60 文字の長い文字も右端まで入る', out and right > 200, (st, right))
+        out, st = await convert(page, media['short_audio'], 'q-audio', {'#optAudioFile': media['plain_mp3'], '#optAudioMode': 'mix', '#optBgmVolume': '30'})
+        info = probe(out) if out else None
+        vd = float(streams(info, 'video')[0].get('duration', 0)) if info else 0
+        ok('BGM：元の音声が 3 秒しかない 6 秒の動画でも、6 秒のまま', out and abs(vd - 6) < 0.2 and abs(float(info['format']['duration']) - 6) < 0.3, (st, vd))
+        out, st = await convert(page, media['odd'], 'q-subs', {'#optSubFile': media['vtt16'], '#optSubMode': 'soft'})
+        srt = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', out, '-map', '0:s:0', '-f', 'srt', '-'], capture_output=True, text=True).stdout if out else ''
+        ok('字幕：UTF-16 の WebVTT を読み、&amp; などの文字参照を戻す', out and 'A & B <3 bold' in srt, (st, srt[:80]))
+        # 長さの書かれていない WebM もプレビューできる（場面のスライダーは出さない）
+        await page.click('#clearBtn')
+        await page.click('[data-id="q-watermark"]')
+        await page.set_input_files('#fileInput', media['nodur_webm'])
+        await page.wait_for_selector('#pvStage:not([hidden])', timeout=30000)
+        ok('プレビュー：長さの書かれていない WebM も表示する（場面のスライダーは出さない）', await page.is_hidden('#pvSeekRow'))
+
         # 保存されていたカスタム引数は、このページで初めて実行する前に中身を見せて確認する
         await page.evaluate("""() => localStorage.setItem('kantan-henkan.mypresets', JSON.stringify([{ id: 'c1', name: 'stored-custom',
           preset: 'custom', options: { custom: '-i {in} -vn -c:a libmp3lame -b:a 96k {out}', customExt: 'mp3' } }]))""")
@@ -787,6 +852,20 @@ async def main():
         await wait_js(page, "['done','error'].includes(document.querySelector('.job')?.dataset.state)")
         st = await page.evaluate("[document.querySelector('.job .job-status').textContent, typeof globalThis.libheif]")
         ok('CSP 有効：HEIC は libheif を読み込んで読む（壊れたファイルは案内）', st == ['HEIC の画像を読み込めませんでした', 'function'], st)
+        # スマホ（エンジンをすぐには読み込まない）でも、HEIC はエンジンを待たずに変換を始められる
+        tctx = await b.new_context(locale='ja-JP', has_touch=True, is_mobile=True, viewport={'width': 400, 'height': 800})
+        tpage = await tctx.new_page()
+        await tpage.goto(URL + 'index.html')
+        await wait_js(tpage, "document.documentElement.hasAttribute('data-ready')")
+        await tpage.click('[data-id="q-heic"]')
+        await tpage.set_input_files('#fileInput', broken)
+        st = await tpage.evaluate("[document.getElementById('runBtn').disabled, document.getElementById('engine').dataset.state]")
+        ok('HEIC：ffmpeg のエンジンを読み込まずに「変換する」を押せる', st == [False, 'idle'], st)
+        await tpage.click('#runBtn')
+        await wait_js(tpage, "['done','error'].includes(document.querySelector('.job')?.dataset.state)")
+        st = await tpage.evaluate("[document.querySelector('.job .job-status').textContent, document.getElementById('engine').dataset.state]")
+        ok('HEIC：変換してもエンジンは読み込まない', st == ['HEIC の画像を読み込めませんでした', 'idle'], st)
+        await tctx.close()
         # 本物の HEIC で確かめるときは、環境変数 HEIC_SAMPLE にファイルのパスを入れる（リポジトリには含めない）
         if os.environ.get('HEIC_SAMPLE'):
             await page.click('#clearBtn')

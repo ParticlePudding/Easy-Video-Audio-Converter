@@ -340,7 +340,8 @@ const WATERMARK = {
       // 敷き詰めは、元の映像と同じ縦横比で作ったシートを全面に重ねる
       tile ? `[wm0][0:V:0]scale2ref=w='iw':h='ih'[wm][base]`
         : `[wm0][0:V:0]scale2ref=w='iw*${(Number(o.wmSize) || 15) / 100}':h='ow/mdar'[wm][base]`,
-      `[base][wm]overlay=x='${x}':y='${y}'${image ? '' : `,${EVEN},format=yuv420p`}[v]`,
+      // 画像は RGB のまま合成する（既定の yuv420 だと、元の画像の細い色がにじむ）
+      `[base][wm]overlay=x='${x}':y='${y}'${image ? ':format=rgb' : `,${EVEN},format=yuv420p`}[v]`,
     ].join(';');
     return ['-filter_complex', fc, ...finishVisual(o, info)];
   },
@@ -390,9 +391,13 @@ async function makeWatermark(o) {
 
 // 文字の透かし：指定の色の文字に、色に合わせて黒か白の縁取り（明るい映像でも暗い映像でも読めるように）
 function drawWmText(text, family, color) {
-  const px = 160;
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
+  // canvas の幅の上限（8192px）に収まるよう、長い文字は小さく描く（重ねるときは幅の割合で拡大・縮小するので見た目は同じ）
+  let px = 160;
+  ctx.font = `bold ${px}px ${family}`;
+  const w0 = ctx.measureText(text).width;
+  if (w0 > 7600) px = Math.max(16, Math.floor((px * 7600) / w0));
   const font = `bold ${px}px ${family}`;
   ctx.font = font;
   const pad = Math.round(px * 0.12);
@@ -480,7 +485,8 @@ const AUDIO_SWAP = {
     const vol = (Number(o.bgmVolume) || 100) / 100;
     // 元の音声と重ねる（元の音声がなければ差し替えと同じ）／差し替える。どちらも動画の長さに合わせる
     const fc = o.audioMode === 'mix' && info.hasAudio
-      ? `[1:a:0]volume=${vol}[b];[0:a:0][b]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`
+      // 元の音声が映像より短くても切れないよう、元の音声も無音で伸ばしてから重ねる（長さは -shortest で映像に合わせる）
+      ? `[0:a:0]apad[o];[1:a:0]volume=${vol}[b];[o][b]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]`
       : `[1:a:0]volume=${vol},apad[a]`;
     return ['-filter_complex', fc, '-map', '0:V:0', '-map', '[a]', ...videoCopyOrEncode(info), '-c:a', 'aac', '-b:a', o.abr,
       '-shortest', '-movflags', '+faststart'];
@@ -491,13 +497,15 @@ const AUDIO_SWAP = {
 // 字幕ファイル（SRT / WebVTT）を読み、「字幕として追加」（あとで表示・非表示を切り替えられる）か「焼き込み」にする。
 // 焼き込みは、字幕をブラウザで透過 PNG にして（日本語も端末のフォントで描ける）、場面ごとに重ねる
 const SUB_SIZES = { s: 0.045, m: 0.06, l: 0.075 };
+let subsSeq = 0;
 const SUBS = {
   id: 'q-subs', icon: 'captions', label: '@q-subs.label', desc: '@q-subs.desc', video: true,
   ext: 'mp4', mime: 'video/mp4', opts: ['subs', 'crf', 'abr'], defaults: { crf: '23', abr: '160k' },
   extraInput: true,
   extraPre: (o) => (o.subMode === 'burn' ? ['-f', 'concat'] : []),
   prepare: async (ff, job, o, info) => {
-    const dir = `/subs${job.id}`;
+    // 試行ごとに別のフォルダにする（再試行のとき、前の試行のフォルダと重ならないように）
+    const dir = `/subs${job.id}_${++subsSeq}`;
     await ff.createDir(dir);
     if (o.subMode !== 'burn') {
       info.extraPath = `${dir}/subs.srt`;
@@ -514,7 +522,8 @@ const SUBS = {
     if (o.subMode !== 'burn') {
       return ['-map', '0:V:0', ...audio, '-map', '1:0', ...videoCopyOrEncode(info, o.crf), '-c:s', 'mov_text', '-movflags', '+faststart'];
     }
-    return ['-filter_complex', `[0:V:0][1:v]overlay=eof_action=pass:format=auto,${EVEN},format=yuv420p[v]`,
+    // 字幕の画像は長辺 1920px までに縮めて描いているので、元の映像の大きさに広げてから重ねる
+    return ['-filter_complex', `[1:v][0:V:0]scale2ref=w='iw':h='ih'[s][b];[b][s]overlay=eof_action=pass:format=auto,${EVEN},format=yuv420p[v]`,
       '-map', '[v]', ...audio, ...x264(o.crf), '-movflags', '+faststart'];
   },
 };
@@ -524,8 +533,14 @@ async function readSubtitles(file) {
   if (!file) throw new LocalizedError('err.subNoFile');
   if (file.size > 5 * 1024 * 1024) throw new LocalizedError('err.subBad');
   const buf = await file.arrayBuffer();
+  // 先頭の BOM で UTF-16（メモ帳の「Unicode」）を見分け、なければ UTF-8、だめなら Shift_JIS
+  const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
   let text;
-  try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
+  if (head[0] === 0xff && head[1] === 0xfe) text = new TextDecoder('utf-16le').decode(buf);
+  else if (head[0] === 0xfe && head[1] === 0xff) text = new TextDecoder('utf-16be').decode(buf);
+  else {
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { text = new TextDecoder('shift_jis').decode(buf); }
+  }
   const cues = parseSubtitles(text);
   if (!cues.length) throw new LocalizedError('err.subBad');
   return cues;
@@ -547,12 +562,24 @@ function parseSubtitles(text) {
     const m = lines[i].match(SUB_TIME);
     const start = subSec(m[1]), end = subSec(m[2]);
     // 書式タグ（<i> など）と ASS の指定（{\an8} など）、制御文字は外す
-    const body = lines.slice(i + 1).join('\n').replace(/<[^>]*>/g, '').replace(/\{\\[^}]*\}/g, '')
+    // タグらしいもの（<i> </b> <c.red> <v 話者> <00:00:01.000>）だけを外す（「a < b」のような本文は残す）。そのあと文字参照を戻す
+    const body = decodeEntities(lines.slice(i + 1).join('\n')
+      .replace(/<\/?[a-zA-Z][^<>\n]*>|<\d{1,2}:[\d:.]+>/g, '').replace(/\{\\[^}]*\}/g, ''))
       .replace(CONTROL_CHARS_G, (c) => (c === '\n' ? c : '')).trim();
     if (body && end > start) cues.push({ start, end, text: body.slice(0, 500) });
     if (cues.length >= 5000) break;
   }
   return cues.sort((a, b) => a.start - b.start);
+}
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' };
+function decodeEntities(t) {
+  return t.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, e) => {
+    if (e[0] === '#') {
+      const n = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : Number(e.slice(1));
+      return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : all;
+    }
+    return ENTITIES[e.toLowerCase()] ?? all;
+  });
 }
 function toSrt(cues) {
   const ts = (t) => {
@@ -648,22 +675,37 @@ const HEIC = {
   ext: 'jpg', mime: 'image/jpeg', opts: ['imgq'], defaults: { imgQuality: '90' },
   browser: async (file, o) => {
     const src = await decodeHeic(file);
-    const canvas = document.createElement('canvas');
-    canvas.width = src.width;
-    canvas.height = src.height;
-    canvas.getContext('2d').drawImage(src, 0, 0);
-    src.close?.();
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', (Number(o.imgQuality) || 90) / 100));
-    if (!blob) throw new LocalizedError('err.imageEncode');
-    return blob;
+    try {
+      const q = (Number(o.imgQuality) || 90) / 100;
+      // まず元の大きさで。端末の canvas の上限（iPhone の Safari は約 1,670 万画素）を超えて失敗したら、上限に収めて作り直す
+      const blob = (await encodeJpeg(src, 1, q)) || (await encodeJpeg(src, Math.min(1, Math.sqrt(16_000_000 / (src.width * src.height))), q));
+      if (!blob) throw new LocalizedError('err.heicTooLarge');
+      return blob;
+    } finally {
+      src.close?.();
+    }
   },
 };
+
+async function encodeJpeg(src, k, q) {
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(src.width * k));
+  canvas.height = Math.max(1, Math.round(src.height * k));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  try { ctx.drawImage(src, 0, 0, canvas.width, canvas.height); } catch { return null; }
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', q));
+  canvas.width = canvas.height = 0;   // メモリをすぐ返す
+  return blob;
+}
 
 async function decodeHeic(file) {
   // ブラウザが読める形式なら、そのまま（向きの情報も反映される）
   try { return await createImageBitmap(file); } catch { /* 読めない → libheif */ }
   const lib = await loadLibheif();
-  const decoder = new lib.HeifDecoder();
+  // デコーダーは使い回す（次の decode で前のファイルの領域が解放される。毎回作ると wasm のメモリに溜まっていく）
+  heifDecoder ||= new lib.HeifDecoder();
+  const decoder = heifDecoder;
   let images;
   try { images = decoder.decode(new Uint8Array(await file.arrayBuffer())); } catch { images = null; }
   if (!images?.length) throw new LocalizedError('err.heicBad');
@@ -671,14 +713,10 @@ async function decodeHeic(file) {
     // 1 枚目（主画像）を使う。回転・反転の指定は libheif が反映する
     const img = images[0];
     const w = img.get_width(), h = img.get_height();
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    const data = ctx.createImageData(w, h);
+    // 元の大きさの canvas は作らず、画素データから直接 ImageBitmap にする（大きい写真でも canvas の上限に当たらない）
+    const data = new ImageData(w, h);
     await new Promise((resolve, reject) => img.display(data, (d) => (d ? resolve() : reject(new LocalizedError('err.heicBad')))));
-    ctx.putImageData(data, 0, 0);
-    return canvas;
+    return await createImageBitmap(data);
   } finally {
     for (const img of images) img.free?.();
   }
@@ -686,6 +724,7 @@ async function decodeHeic(file) {
 
 // libheif は使うときに初めて読み込む（約 1.5MB）。wasm は自分で取得して渡す
 let heifPromise = null;
+let heifDecoder = null;
 function loadLibheif() {
   heifPromise ||= (async () => {
     const base = new URL('./vendor/libheif/', import.meta.url);
@@ -915,6 +954,9 @@ function updateSelectionUI() {
   el.selected.textContent = my ? t('selected.my', { name: my.name }) : (p.icon ? tr(p.label) : `${tr(p.label)} (${tr(p.sub)})`);
   if (p.preview) { refreshPreview(); scheduleWmMark(0); }
   el.queue.classList.toggle('reorder', !!p.combine);
+  // HEIC からほかのプリセットに切り替えたら、そこで初めてエンジンを読み込む
+  if (!p.browser && jobs.length && !ffmpeg && !loading && !running) loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
+  updateRunButton();
 }
 
 // ---------------------------------------------------------------------------
@@ -973,6 +1015,11 @@ function showPreviewMedia(job) {
   el.pvVideo.onloadedmetadata = () => {
     if (pv.job !== job) return;
     if (!el.pvVideo.videoWidth) { failed(); return; }   // 映像のないファイル
+    // 長さの書かれていない WebM（ブラウザの録画）は場面を選べないので、最初の場面で確かめる
+    if (!Number.isFinite(el.pvVideo.duration) || el.pvVideo.duration <= 0) {
+      if (el.pvVideo.readyState >= 2) shown(); else el.pvVideo.onloadeddata = shown;
+      return;
+    }
     el.pvSeekRow.hidden = false;
     // 最初のフレームは黒や真っ白のことが多いので、少し進んだ場面から始める（作業者がスライダーで選び直せる）
     seekPreview(Number(el.pvSeek.value));
@@ -1040,6 +1087,7 @@ function layoutPreview() {
   if (mode !== 'wm' || !nw || !nh) return;
   const tile = FIELDS.wmPos.value === 'tile';
   el.wmMark.classList.toggle('tile', tile);
+  el.wmMark.tabIndex = tile ? -1 : 0;   // 敷き詰めは動かせないので、フォーカスも止めない
   const w = tile ? W : (W * (Number(FIELDS.wmSize.value) || 15)) / 100;
   const h = tile ? H : (w * nh) / nw;
   const [x, y] = tile ? [0, 0] : wmPlace(FIELDS.wmPos.value, W, H, w, h, Number(FIELDS.wmX.value) / 1000, Number(FIELDS.wmY.value) / 1000);
@@ -1067,6 +1115,8 @@ function moveOverlay(node, x, y) {
     FIELDS.cropY.value = String(Math.round(fy * 1000));
   }
   layoutPreview();
+  // 位置を読み上げる（矢印キーで動かしたとき、どこにあるか分かるように）
+  el.srStatus.textContent = t('pv.position', { x: Math.round(fx * 100), y: Math.round(fy * 100) });
 }
 for (const node of [el.wmMark, el.cropBox]) {
   node.addEventListener('pointerdown', (e) => {
@@ -1378,7 +1428,7 @@ let running = false;
 let cancelled = false;
 
 function addFiles(fileList) {
-  if (fileList.length && !ffmpeg && !loading) loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
+  if (fileList.length && !ffmpeg && !loading && !byId(selection.preset)?.browser) loadEngine().catch((e) => appendLog(`!! engine: ${e?.message || e}`));
   for (const file of fileList) {
     const job = { id: ++jobSeq, file, state: 'pending', li: null, url: null };
     renderJob(job);
@@ -1508,6 +1558,7 @@ function moveJob(job, d) {
   [jobs[i], jobs[k]] = [jobs[k], jobs[i]];
   if (d < 0) jobs[k + 1].li.before(job.li); else jobs[k - 1].li.after(job.li);
   job.li.querySelector(`.job-move [data-icon="${d < 0 ? 'arrow-up' : 'arrow-down'}"]`)?.focus();
+  el.srStatus.textContent = t('job.moved', { name: job.file.name, n: k + 1, total: jobs.length });
   refreshPreview();
 }
 
@@ -1538,7 +1589,9 @@ el.clear.addEventListener('click', () => {
 
 function updateRunButton() {
   const n = jobs.filter((j) => j.state === 'pending').length;
-  el.run.disabled = running || !n || !!loading || !ffmpeg?.loaded;
+  // ブラウザだけで変換するもの（HEIC）はエンジンを待たない
+  const needEngine = !byId(selection.preset)?.browser;
+  el.run.disabled = running || !n || (needEngine && (!!loading || !ffmpeg?.loaded));
   // 件数を出して、ファイルが入ったことをキューまでスクロールしなくても分かるようにする
   el.run.textContent = running ? t('btn.running') : n === 1 ? t('btn.runOne') : n > 1 ? t('btn.runN', { n }) : t('btn.run');
   el.cancel.hidden = !running;
@@ -1891,6 +1944,7 @@ async function runJob(job, p, o) {
     setJob(job, 'running', 'job.converting', {}, 0);
     const t0 = performance.now();
     const blob = await p.browser(job.file, o);
+    if (cancelled) throw new LocalizedError('job.cancelled');
     job.url = URL.createObjectURL(blob);
     setJob(job, 'done', 'job.done', { size: fmtSize(blob.size), sec: ((performance.now() - t0) / 1000).toFixed(1) }, 1);
     showResult(job, outputName(job.file.name, p.ext), p.mime);
@@ -2256,6 +2310,8 @@ el.run.addEventListener('click', async () => {
   // つなげる：キューの全部（待機中のもの）を 1 回で
   if (p.combine) {
     const list = jobs.filter((j) => j.state === 'pending');
+    // 順番待ちの間に削除されないよう、先に「実行中」にする
+    for (const j of list) setJob(j, 'running', 'job.preparing', {}, 0);
     try {
       await withEngine(() => runCombine(list, p, o));
     } catch (e) {
@@ -2265,13 +2321,17 @@ el.run.addEventListener('click', async () => {
       }
       appendLog(`!! ${e?.message || e}`);
       if (!cancelled) {
-        const retry = i18nButton('job.retry', () => {
-          retry.remove();
-          for (const j of list) if (jobs.includes(j)) setJob(j, 'pending', 'job.pending', {}, 0);
-          if (!ffmpeg && !loading) loadEngine().catch(() => {});
-          updateRunButton();
+        // 再試行はどのジョブからでもできるようにする（1 件目を取り除いても残りをやり直せるように）
+        const buttons = list.map((j) => {
+          const retry = i18nButton('job.retry', () => {
+            for (const b of buttons) b.remove();
+            for (const x of list) if (jobs.includes(x) && x.state === 'error') setJob(x, 'pending', 'job.pending', {}, 0);
+            if (!ffmpeg && !loading) loadEngine().catch(() => {});
+            updateRunButton();
+          });
+          j.li.querySelector('.job-actions').prepend(retry);
+          return retry;
         });
-        list[0].li.querySelector('.job-actions').prepend(retry);
       }
     }
   }
@@ -2314,7 +2374,8 @@ el.cancel.addEventListener('click', () => {
   if (!running) return;
   cancelled = true;     // エンジンの読み込み直し中でも、残りのジョブは実行しない
   currentFast?.cancel().catch(() => {});
-  if (!ffmpeg) return;
+  // ブラウザだけの変換（HEIC）はエンジンを使っていないので、捨てて読み込み直さない（1 枚が終わったところで止まる）
+  if (!ffmpeg || byId(selection.preset)?.browser) return;
   ffmpeg.terminate();   // ワーカーを停止。次回実行時に再ロードされる
   ffmpeg = null;
   setEngine('loading', 'engine.restarting', 1);
