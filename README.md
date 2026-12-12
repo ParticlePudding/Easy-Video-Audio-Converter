@@ -125,6 +125,7 @@ ffmpeg の読み込み処理（`engine.js`）と CSP は変換ページと共通
 | 切り抜き | `cropAspect` `cropScale` `cropX` `cropY` |
 | 音声の差し替え・字幕 | `audioMode` `bgmVolume` `bgmLoop` `subMode` `subSize`（音声・字幕のファイルそのものは保存しません） |
 | 分割 | `splitBy` `splitTime` `splitCount` `splitExact` |
+| 静止画 | `stillBy`（`one` `time` `frames`） `stillEvery`（秒） `stillFrames` |
 | その他 | `stripMeta`（撮影情報の削除）、`custom` `customExt`（カスタム引数） |
 
 「高速変換（WebCodecs）を使う」はプリセットではなくブラウザごとの設定なので、マイプリセットには含めません。
