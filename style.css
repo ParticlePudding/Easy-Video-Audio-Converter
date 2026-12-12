@@ -184,6 +184,14 @@ input[type="range"] { accent-color: var(--accent); }
   position: sticky; bottom: 0; z-index: 5; margin: 16px -22px -20px; padding: 12px 22px;
 }
 .h2-action { font-weight: 400; }
+/* ffmpeg のコマンドを作る */
+.cmd-panel { margin-top: 18px; padding: 14px 16px; border-radius: 16px; background: var(--md-surface-container, rgba(127,127,127,.08)); }
+.cmd-title { margin: 0 0 4px; font-size: 1rem; }
+.cmd-title[data-icon]::before { margin-right: 6px; }
+.cmd-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin: 8px 0; }
+.cmd-text { width: 100%; box-sizing: border-box; font-family: var(--mono); font-size: .82rem; line-height: 1.5; resize: vertical; }
+.cmd-notes { margin: 6px 0 0; padding-left: 1.2em; }
+.cmd-notes:empty { display: none; }
 .preview-label { margin: 4px 0 -2px; font-size: .75rem; font-weight: 700; color: var(--muted); }
 button { font: inherit; cursor: pointer; border-radius: 10px; }
 button.primary { border: none; min-width: 140px; }

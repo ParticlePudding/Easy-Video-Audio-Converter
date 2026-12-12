@@ -352,9 +352,37 @@
         </div>
       </details>
 
+      <div id="cmdPanel" class="cmd-panel" hidden>
+        <h3 class="cmd-title" data-icon="terminal" data-i18n="cmd.title">ffmpeg のコマンド</h3>
+        <p class="hint" data-i18n="cmd.lead">いまの設定と同じ処理をする ffmpeg のコマンドです。パソコンに入れた ffmpeg で実行できます（GPU を使えば速くなります）。</p>
+        <div class="cmd-row">
+          <label class="field"><span data-i18n="cmd.os">使うところ</span>
+            <select id="cmdOs">
+              <option value="win" data-i18n="cmd.os.win">Windows（PowerShell・コマンドプロンプト）</option>
+              <option value="unix" data-i18n="cmd.os.unix">Mac・Linux（ターミナル）</option>
+            </select>
+          </label>
+          <label class="field"><span data-i18n="cmd.gpu">映像のエンコード</span>
+            <select id="cmdGpu">
+              <option value="cpu" data-i18n="cmd.gpu.cpu">CPU（x264。どこでも動く）</option>
+              <option value="nvidia" data-i18n="cmd.gpu.nvidia">NVIDIA の GPU（NVENC）</option>
+              <option value="intel" data-i18n="cmd.gpu.intel">Intel の GPU（Quick Sync）</option>
+              <option value="amd" data-i18n="cmd.gpu.amd">AMD の GPU（AMF）</option>
+              <option value="apple" data-i18n="cmd.gpu.apple">Mac（VideoToolbox）</option>
+            </select>
+          </label>
+        </div>
+        <textarea id="cmdText" class="cmd-text" readonly rows="4" spellcheck="false"></textarea>
+        <div class="cmd-row">
+          <button id="cmdCopy" type="button" class="ghost small" data-i18n="cmd.copy">コピー</button>
+          <button id="cmdClose" type="button" class="ghost small" data-icon="x" data-i18n="cmd.close">閉じる</button>
+        </div>
+        <ul id="cmdNotes" class="hint cmd-notes"></ul>
+      </div>
       <div class="actions">
         <button id="runBtn" class="primary" data-icon="play" data-i18n="btn.run" disabled>変換する</button>
         <button id="cancelBtn" class="ghost" data-icon="square" hidden data-i18n="btn.cancel">中止</button>
+        <button id="cmdBtn" type="button" class="ghost" data-icon="terminal" data-i18n="btn.cmd">ffmpeg コマンドを作る</button>
       </div>
       <p id="srStatus" class="sr-only" role="status"></p>
     </section>

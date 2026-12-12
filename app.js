@@ -4,6 +4,7 @@ import { crc32, makeZip, ZIP_MAX_BYTES } from './zip.js';
 import { splitArgs, checkCustomArgs, CONTROL_CHARS_G } from './custom-args.js';
 import { store, extOf, baseName, fmtSize, VIDEO_EXTS, AUDIO_EXTS } from './common.js';
 import { LOCAL_ONLY, getCoreURLs, loadFFmpeg } from './engine.js';
+import { cleanArgs, useGpu, toCommand } from './cmdgen.js';
 import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey } from './memory.js';
 
 // '@キー' は表示時に翻訳する
@@ -199,8 +200,12 @@ const SPLIT = {
     }
     info.parts = times.length + 1;   // 予定の個数（少なくなったら案内する）
     // 区切り位置を明示（-segment_time より誤差が溜まらない）
-    const at = times.length ? ['-segment_times', times.join(',')] : ['-segment_time', String(Math.ceil(total) + 1)];
-    const seg = ['-f', 'segment', '-reset_timestamps', '1', ...at];
+    // ぴったり分割では、区切りの時刻にキーフレームを置き、区切りはその 5ms 手前にする
+    // （区切りとキーフレームが同じ時刻だと、ffmpeg 6 以降では最初の区切りを飛ばすことがある。パソコンの ffmpeg でコマンドを使うときのため）
+    const cutAt = o.splitExact && info.hasVideo ? times.map((x) => Number(Math.max(0.001, x - 0.005).toFixed(3))) : times;
+    const at = times.length ? ['-segment_times', cutAt.join(',')] : ['-segment_time', String(Math.ceil(total) + 1)];
+    // 番号は 1 から（ブラウザで付け直す名前 _part001 とそろえる。コマンドでパソコンの ffmpeg を使うときも同じ名前になる）
+    const seg = ['-f', 'segment', '-reset_timestamps', '1', '-segment_start_number', '1', ...at];
     if (o.splitExact && info.hasVideo) {
       // 区切り位置にキーフレームを置いて再エンコード → 指定どおりの位置で切れる
       return [
@@ -2315,6 +2320,104 @@ function previewLabel(key) {
   p.textContent = t(key);
   return p;
 }
+
+// ---------------------------------------------------------------------------
+// ffmpeg のコマンドを作る（パソコンの ffmpeg で同じ処理をするため。cmdgen.js）
+// ---------------------------------------------------------------------------
+const CMD = { panel: $('cmdPanel'), btn: $('cmdBtn'), os: $('cmdOs'), gpu: $('cmdGpu'), text: $('cmdText'), copy: $('cmdCopy'), close: $('cmdClose'), notes: $('cmdNotes') };
+const IN_MARK = '\u0000in', OUT_MARK = '\u0000out';
+let cmdSeq = 0, cmdGen = 0;
+// 長さ・映像の有無などを調べる（変換と同じ方法。ファイルはマウントして読むだけ）
+async function probeForCommand(file) {
+  const ff = await loadEngine();
+  const dir = `/cmd${++cmdSeq}`;
+  await ff.createDir(dir);
+  await ff.mount('WORKERFS', { files: [file] }, dir);
+  try { return await probeInfo(ff, `${dir}/${file.name}`); } finally {
+    await ff.unmount(dir).catch(() => {});
+    await ff.deleteDir(dir).catch(() => {});
+  }
+}
+// いまのプリセット・設定・（あれば）キューの最初のファイルから、コマンドの引数を作る
+async function makeCommandArgs() {
+  const p = byId(selection.preset);
+  const o = readOptions();
+  if (!p || p.browser || p.watermark || p.id === 'q-subs' || p.combine) throw new LocalizedError('cmd.unsupported');
+  const job = jobs.find((j) => j.state === 'pending') || jobs[0];
+  const file = job?.file || null;
+  const inName = file?.name || (p.group === '@group.image' || p.id === 'q-webp' ? 'input.png' : 'input.mp4');
+  const notes = [file ? ['cmd.fileFrom', { name: inName }] : ['cmd.sample', { name: inName }]];
+  let ext = p.ext;
+  if (p.id === 'custom') ext = cleanOption('customExt', String(o.customExt).trim()) || 'mp4';
+  const info = { extraPath: null };
+  if (p.extraFile === 'audio') {
+    info.extraPath = el.audioFile.files[0]?.name || 'audio.m4a';
+    notes.push(['cmd.audioFile', { name: info.extraPath }]);
+  }
+  if (p.needsDuration || p.needsProbe || p.video) {
+    if (file) {
+      if (running) throw new LocalizedError('cmd.busy');
+      const probe = await probeForCommand(file);
+      if (p.video && !probe.hasVideo) throw new LocalizedError('err.noVideo');
+      if (p.needsDuration && probe.duration == null) throw new LocalizedError('err.duration');
+      if (probe.duration != null) {
+        const from = o.start || 0;
+        const to = o.end != null ? Math.min(o.end, probe.duration) : probe.duration;
+        if (to - from <= 0) throw new LocalizedError('err.startBeyond', { dur: probe.duration.toFixed(1) });
+        info.duration = to - from;
+      }
+      Object.assign(info, { hasVideo: probe.hasVideo, hasAudio: probe.hasAudio, sampleRate: probe.sampleRate, fps: probe.fps,
+        width: probe.width, height: probe.height, videoCodec: probe.videoCodec, audioCodec: probe.audioCodec });
+    } else if (p.needsDuration) throw new LocalizedError('cmd.needFile');
+    else Object.assign(info, { hasVideo: true, hasAudio: true });    // ファイルが無いときは、映像と音声のある動画とみなす
+  }
+  if (p.outExt) ext = p.outExt(o, info, inName);
+  info.outExt = ext;
+  const multi = typeof p.multi === 'function' ? p.multi(o) : !!p.multi;
+  const outName = multi ? `${baseName(inName)}_${p.id === 'q-still' ? '' : 'part'}%03d.${ext}` : outputName(inName, ext);
+  let args = cleanArgs(buildCommand(p, o, IN_MARK, OUT_MARK, info), { [IN_MARK]: inName, [OUT_MARK]: outName })
+    .filter((a) => a !== '-y');                        // 手元のファイルを黙って上書きしない
+  // JPEG：ブラウザでは PNG で書き出してから変換している。ffmpeg なら直接 JPEG にできる（高画質）
+  const ffExt = typeof p.ffExt === 'function' ? p.ffExt(ext) : p.ffExt;
+  if (ffExt === 'png' && ext === 'jpg') args.splice(args.length - 1, 0, '-q:v', '2');
+  notes.push(['cmd.overwrite', {}]);
+  return { args, notes };
+}
+async function renderCommand() {
+  const my = ++cmdGen;
+  CMD.text.value = t('cmd.making');
+  CMD.notes.textContent = '';
+  try {
+    const { args, notes } = await makeCommandArgs();
+    if (my !== cmdGen) return;
+    const g = useGpu(args, CMD.gpu.value);
+    if (CMD.gpu.value !== 'cpu') notes.push(g.changed ? ['cmd.gpuNote', {}] : ['cmd.gpuUnused', {}]);
+    CMD.text.value = toCommand(g.args, CMD.os.value);
+    for (const [k, v] of notes) { const li = document.createElement('li'); li.textContent = t(k, v); CMD.notes.appendChild(li); }
+  } catch (e) {
+    if (my !== cmdGen) return;
+    CMD.text.value = '';
+    const li = document.createElement('li'); li.textContent = e?.message || String(e); CMD.notes.appendChild(li);
+  }
+}
+// 使うところ（OS）は、ブラウザから決める（あとで選び直せる）
+CMD.os.value = /Mac|iPhone|iPad|Linux|Android/i.test(navigator.userAgent) && !/Windows/i.test(navigator.userAgent) ? 'unix' : 'win';
+CMD.btn.addEventListener('click', () => { CMD.panel.hidden = false; renderCommand(); CMD.panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+CMD.close.addEventListener('click', () => { CMD.panel.hidden = true; CMD.btn.focus(); });
+CMD.os.addEventListener('change', renderCommand);
+CMD.gpu.addEventListener('change', renderCommand);
+CMD.copy.addEventListener('click', async () => {
+  if (!CMD.text.value) return;
+  try { await navigator.clipboard.writeText(CMD.text.value); } catch { CMD.text.select(); document.execCommand('copy'); }
+  const old = CMD.copy.textContent; CMD.copy.textContent = t('cmd.copied'); setTimeout(() => { CMD.copy.textContent = old; }, 1500);
+});
+// 開いている間は、設定・プリセット・ファイルを変えたら作り直す
+let cmdTimer = 0;
+const cmdRefresh = () => { if (CMD.panel.hidden) return; clearTimeout(cmdTimer); cmdTimer = setTimeout(renderCommand, 300); };
+$('optionsBox')?.addEventListener('change', cmdRefresh);
+$('optionsBox')?.addEventListener('input', cmdRefresh);
+document.addEventListener('click', (e) => { if (e.target.closest?.('[data-id]') || e.target.closest?.('.tab')) cmdRefresh(); });
+$('fileInput')?.addEventListener('change', cmdRefresh);
 
 el.run.addEventListener('click', async () => {
   if (running) return;

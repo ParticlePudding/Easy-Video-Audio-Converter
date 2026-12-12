@@ -254,6 +254,9 @@ async def main():
     r = subprocess.run(['node', 'tests/custom-args.test.mjs'], cwd=ROOT, capture_output=True, text=True)
     last = (r.stdout.strip().splitlines() or [''])[-1]
     ok(f'カスタム引数の検証の単体テスト（{last}）', r.returncode == 0, '\n'.join(l for l in r.stdout.splitlines() if l.startswith('FAIL')))
+    r = subprocess.run(['node', 'tests/cmdgen.test.mjs'], cwd=ROOT, capture_output=True, text=True)
+    last = (r.stdout.strip().splitlines() or [''])[-1]
+    ok(f'コマンドを作る部分の単体テスト（{last}）', r.returncode == 0, '\n'.join(l for l in r.stdout.splitlines() if l.startswith('FAIL')))
 
     media = make_media()
     async with async_playwright() as p:
@@ -413,6 +416,39 @@ async def main():
         out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'frames', '#optStillFrames': '1', '#optStart': '', '#optEnd': ''})
         ok('静止画：多すぎる（12 秒 × 30fps）は始める前に止めて案内する', out is None and '多すぎ' in st, st)
         await page.select_option('#optStillBy', 'one')
+        # ffmpeg のコマンドを作る：表示したコマンドを、パソコンの ffmpeg でそのまま実行できる
+        async def make_cmd(preset, fields, os_='unix', gpu='cpu'):
+            if await page.eval_on_selector_all('.job', 'x => x.length'):
+                await page.click('#clearBtn')
+            await page.click('.tab[data-tab="quick"]')
+            await page.click(f'[data-id="{preset}"]')
+            for sel, val in {'#optStart': '', '#optEnd': '', **fields}.items():
+                await page.evaluate("([s, v]) => { const e = document.querySelector(s); if (e.type === 'checkbox') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change', { bubbles: true })); }", [sel, val])
+            await page.set_input_files('#fileInput', media['odd'])
+            await page.evaluate(f"document.getElementById('cmdOs').value = '{os_}'; document.getElementById('cmdGpu').value = '{gpu}'; document.getElementById('cmdPanel').hidden = true")
+            await page.click('#cmdBtn')
+            await page.wait_for_function("(() => { const v = document.getElementById('cmdText').value; return v.startsWith('ffmpeg') || (!v && document.getElementById('cmdNotes').textContent); })()", timeout=60000)
+            return await page.evaluate("[document.getElementById('cmdText').value, document.getElementById('cmdNotes').textContent]")
+        def run_cmd(cmd):
+            d = tempfile.mkdtemp(prefix='cmd-', dir=WORK)
+            shutil.copy(media['odd'], d)
+            r = subprocess.run(['bash', '-c', cmd.replace('ffmpeg ', 'ffmpeg -nostdin -loglevel error ', 1)], cwd=d, capture_output=True, text=True)
+            return r.returncode, sorted(f for f in os.listdir(d) if f != os.path.basename(media['odd'])), r.stderr[-300:]
+        cmd, notes = await make_cmd('q-still', {'#optStillBy': 'time', '#optStillEvery': '0.5', '#optStart': '1', '#optEnd': '3', '#optWidth': '320'})
+        rc, files, err = run_cmd(cmd)
+        ok('コマンド：静止画 0.5 秒おきを、パソコンの ffmpeg で実行すると 4 枚（odd_001.png 〜）', rc == 0 and files == ['odd_001.png', 'odd_002.png', 'odd_003.png', 'odd_004.png']
+           and '-protocol_whitelist' not in cmd and '-threads 1' not in cmd and ' -y ' not in cmd, (cmd, files, err))
+        await page.select_option('#optStillBy', 'one')
+        cmd, notes = await make_cmd('q-split', {'#optSplitBy': 'time', '#optSplitTime': '4', '#optSplitExact': True})
+        rc, files, err = run_cmd(cmd)
+        ok('コマンド：ぴったり分割（12 秒を 4 秒ごと）は 3 つ（odd_part001.mp4 〜）', rc == 0 and files == ['odd_part001.mp4', 'odd_part002.mp4', 'odd_part003.mp4'], (cmd, files, err))
+        cmd, notes = await make_cmd('q-mp4', {'#optStart': '', '#optEnd': ''}, gpu='nvidia')
+        ok('コマンド：NVIDIA を選ぶと h264_nvenc・-cq に替わり、注意書きが付く', '-c:v h264_nvenc' in cmd and '-cq 23' in cmd and '-crf' not in cmd and 'GPU' in notes, (cmd, notes))
+        cmd, notes = await make_cmd('q-mp4', {}, os_='win')
+        ok('コマンド：Windows 用は " で囲む', 'ffmpeg -hide_banner -i odd.mp4' in cmd and '"scale=trunc(iw/2)*2:trunc(ih/2)*2"' in cmd, cmd)
+        cmd, notes = await make_cmd('q-watermark', {})
+        ok('コマンド：ウォーターマークはコマンドにできないと案内する', cmd == '' and 'コマンドにはできません' in notes, notes)
+        await page.evaluate("document.getElementById('cmdPanel').hidden = true")
         lo, _ = await convert(page, media['png'], 'q-webp', {'#optImgQ': '20', '#optWidth': ''})
         hi, _ = await convert(page, media['png'], 'q-webp', {'#optImgQ': '95'})
         ok('画像を軽くする：品質 20 のほうが 95 より小さい', lo and hi and os.path.getsize(lo) < os.path.getsize(hi), (lo and os.path.getsize(lo), hi and os.path.getsize(hi)))
