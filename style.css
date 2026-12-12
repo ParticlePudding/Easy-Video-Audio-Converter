@@ -805,6 +805,18 @@ body.trim-page .lang-suggest { max-width: 1400px; width: calc(100% - 40px); flex
 /* テーマ切り替えボタン：ライトでは月、ダークでは太陽のアイコン */
 :root[data-theme="dark"] #themeBtn { --icon: url("vendor/lucide/sun.svg"); }
 [data-icon="moon"] { --icon: url("vendor/lucide/moon.svg"); }
+[data-icon="settings"] { --icon: url("vendor/lucide/settings.svg"); }
+/* 設定（ヘッダーの歯車ボタンから開く） */
+#settingsBtn { width: 32px; min-height: 32px; }
+@media (pointer: coarse) { #settingsBtn { width: 40px; min-height: 40px; } }
+.settings-dialog { max-width: min(480px, calc(100vw - 32px)); border: none; border-radius: 20px; padding: 20px 22px;
+  background: var(--md-surface-container-high, var(--md-surface, #fff)); color: var(--md-on-surface, inherit);
+  box-shadow: 0 8px 32px rgba(0,0,0,.25); }
+.settings-dialog::backdrop { background: rgba(0,0,0,.35); }
+.settings-dialog h2 { margin: 0 0 14px; font-size: 1.15rem; display: flex; align-items: center; gap: 8px; }
+.settings-dialog .field { display: grid; gap: 6px; }
+.settings-dialog .hint { margin: 10px 0 0; }
+.settings-actions { display: flex; justify-content: flex-end; margin-top: 14px; }
 button.theme-btn { width: 32px; min-height: 32px; }
 @media (pointer: coarse) { button.theme-btn { width: 40px; min-height: 40px; } }
 

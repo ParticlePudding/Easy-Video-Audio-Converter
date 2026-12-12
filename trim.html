@@ -29,6 +29,7 @@
     <div class="top-right">
       <a class="navlink" href="index.html" data-icon="arrow-left" data-i18n="nav.toConvert">変換ツール</a>
       <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="ダークモード"></button>
+      <button type="button" id="settingsBtn" class="ghost small icon-only" data-icon="settings" data-i18n-title="settings.open" title="設定" data-i18n-aria-label="settings.open" aria-label="設定"></button>
       <details class="log-pop">
         <summary data-icon="terminal" data-i18n="log">ffmpeg ログ</summary>
         <pre id="log"></pre>
@@ -198,5 +199,15 @@
   </main>
 
   <script type="module" src="trim.js"></script>
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <form method="dialog">
+      <h2 id="settingsTitle" data-icon="settings" data-i18n="settings.title">設定</h2>
+      <label class="field"><span data-i18n="settings.memLimit">メモリの上限（目安）</span>
+        <select id="memLimit"></select>
+      </label>
+      <p class="hint" data-i18n="settings.memHint">大きいファイルの注意と、静止画をまとめて切り出す枚数の上限に使います。上げると多くの静止画を切り出せますが、端末のメモリが足りないとブラウザのタブが落ちることがあります。重い変換は変換ツールの「ffmpeg コマンドを作る」でパソコンの ffmpeg を使うこともできます。</p>
+      <div class="settings-actions"><button type="submit" class="ghost small" data-i18n="settings.close">閉じる</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

@@ -4,6 +4,8 @@
 //   Firefox や iPhone / iPad の Safari では取れないので、タッチ操作の端末は控えめに見積もる。
 // - ffmpeg.wasm（シングルスレッド版）は WebAssembly のメモリ上限もあるため、PC でも上限を設ける。
 
+import { store } from './common.js';
+
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
 const WASM_PRACTICAL_LIMIT = 1.5 * GB;   // PC でもこれを超えるファイルは失敗しやすい
@@ -16,17 +18,46 @@ export function deviceMemoryGB() {
 
 const isTouch = () => matchMedia('(pointer: coarse)').matches;
 
-// この端末で無理なく扱えるファイルサイズの目安（バイト）
-export function fileSizeLimit() {
+// 端末から推定した、無理なく使えるメモリの目安（バイト）
+export function autoMemoryLimit() {
   const gb = deviceMemoryGB();
   if (gb != null) return Math.min(WASM_PRACTICAL_LIMIT, (gb * GB) / 6);
   return isTouch() ? TOUCH_UNKNOWN_LIMIT : WASM_PRACTICAL_LIMIT;
 }
 
+// 利用者が決めるメモリの上限（設定ボタンから）。'auto' か MB の数。ffmpeg.wasm 自体の上限（約 2GB）は超えられない
+export const MEM_LIMIT_CHOICES = ['auto', '256', '512', '1024', '1536', '2048'];
+const MEM_LIMIT_KEY = 'memLimit';
+export function memLimitSetting() {
+  const v = String(store.get(MEM_LIMIT_KEY, 'auto'));
+  return MEM_LIMIT_CHOICES.includes(v) ? v : 'auto';
+}
+export function setMemLimitSetting(v) {
+  if (!MEM_LIMIT_CHOICES.includes(String(v))) return false;
+  const ok = store.set(MEM_LIMIT_KEY, String(v));
+  dispatchEvent(new Event('memlimitchange'));
+  return ok;
+}
+
+// いま使うメモリの上限（バイト）。大きいファイルの注意と、静止画の枚数の上限に使う
+export function fileSizeLimit() {
+  const v = memLimitSetting();
+  return v === 'auto' ? autoMemoryLimit() : Number(v) * MB;
+}
+
+// 表示用の上限（自分で決めた値はそのまま、自動は切りのよい値に切り捨てて）
+export function limitLabel() {
+  const v = memLimitSetting();
+  return v === 'auto' ? formatLimit(autoMemoryLimit()) : choiceLabel(v);
+}
+export const choiceLabel = (v) => (Number(v) >= 1024 ? `${Number(v) / 1024}GB` : `${v}MB`);
+
 // 画面上部に注意を出すべき端末か。出すなら { key, vars } を返す
+// （利用者が上限を決めているときは、その判断に任せて出さない）
 export function lowMemoryNotice() {
+  if (memLimitSetting() !== 'auto') return null;
   const gb = deviceMemoryGB();
-  const limit = formatLimit(fileSizeLimit());
+  const limit = limitLabel();
   if (gb != null && gb <= 4) return { key: 'mem.banner', vars: { gb, limit } };
   if (gb == null && isTouch()) return { key: 'mem.bannerTouch', vars: { limit } };
   return null;
@@ -63,4 +94,17 @@ export function ffmpegErrorKey(log, { visual = false } = {}) {
   if (/not divisible by 2/i.test(s)) return 'err.oddSize';
   if (/Invalid data found when processing input|could not find codec parameters|moov atom not found/i.test(s)) return 'err.badInput';
   return null;
+}
+
+
+// 静止画をまとめて切り出す枚数の上限（出力は wasm のメモリ＝MEMFS に書くため）
+// -----------------------------------------------------------------------------
+
+// 静止画 1 枚の PNG の大きさの目安（フル HD で約 3MB）
+export const pngBytes = (w, h) => Math.max(1, w * h) * 1.5;
+
+// 書き出した画像（MEMFS）と、取り出した画像（ページ側）が同時に並ぶので 2 倍で見る
+export const MAX_STILLS_CAP = 5000;
+export function maxStillsFor(w, h, limit = fileSizeLimit()) {
+  return Math.max(1, Math.min(MAX_STILLS_CAP, Math.floor(limit / (2 * pngBytes(w || 1920, h || 1080)))));
 }

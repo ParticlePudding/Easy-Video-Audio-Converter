@@ -37,6 +37,7 @@
     <div class="top-right">
       <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">トリミング</a>
       <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="ダークモード"></button>
+      <button type="button" id="settingsBtn" class="ghost small icon-only" data-icon="settings" data-i18n-title="settings.open" title="設定" data-i18n-aria-label="settings.open" aria-label="設定"></button>
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText" data-i18n="engine.loading">エンジンを読み込み中…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -170,7 +171,7 @@
           <label class="field" data-for="still" data-still="frames"><span data-i18n="opt.stillFrames">間隔（フレーム）</span>
             <input id="optStillFrames" type="number" min="1" max="100000" step="1" value="30">
           </label>
-          <p class="field wide hint" data-for="still" data-still="time frames" data-i18n="opt.still.hint">開始位置〜終了位置の間から切り出します（空なら最後まで）。最初の 1 枚は開始位置のフレームです。300 枚まで。まとめて ZIP で保存できます。</p>
+          <p class="field wide hint" data-for="still" data-still="time frames" data-i18n="opt.still.hint">開始位置〜終了位置の間から切り出します（空なら最後まで）。最初の 1 枚は開始位置のフレームです。枚数の上限はメモリの上限（設定）と画像の大きさで決まります（フル HD・自動で数百枚）。まとめて ZIP で保存できます。</p>
           <label class="field check" data-for="mute">
             <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">音声を削除</span>
           </label>
@@ -407,5 +408,15 @@
   </footer>
 
   <script type="module" src="app.js"></script>
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <form method="dialog">
+      <h2 id="settingsTitle" data-icon="settings" data-i18n="settings.title">設定</h2>
+      <label class="field"><span data-i18n="settings.memLimit">メモリの上限（目安）</span>
+        <select id="memLimit"></select>
+      </label>
+      <p class="hint" data-i18n="settings.memHint">大きいファイルの注意と、静止画をまとめて切り出す枚数の上限に使います。上げると多くの静止画を切り出せますが、端末のメモリが足りないとブラウザのタブが落ちることがあります。重い変換は変換ツールの「ffmpeg コマンドを作る」でパソコンの ffmpeg を使うこともできます。</p>
+      <div class="settings-actions"><button type="submit" class="ghost small" data-i18n="settings.close">閉じる</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

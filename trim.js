@@ -3,7 +3,8 @@ import { FFmpeg } from './vendor/ffmpeg/index.js';
 import { store, extOf, baseName, fmtSize, VIDEO_EXTS } from './common.js';
 import { t, initLanguage, applyStatic } from './i18n.js';
 import { LOCAL_ONLY, getCoreURLs, loadFFmpeg } from './engine.js';
-import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey } from './memory.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, isOutOfMemory, ffmpegErrorKey, limitLabel } from './memory.js';
+import { initSettings } from './settings.js';
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -198,12 +199,14 @@ function renderFileWarn() {
   const w = $('fileWarn');
   const n = lowMemoryNotice();
   let text = '';
-  if (state.file && isTooLarge(state.file.size)) text = t('mem.fileWarn', { limit: formatLimit(fileSizeLimit()) });
+  if (state.file && isTooLarge(state.file.size)) text = t('mem.fileWarn', { limit: limitLabel() });
   else if (state.file && n) text = t(n.key, n.vars);
   w.hidden = !text;
   w.textContent = text;
   w.title = text;
 }
+// メモリの上限（設定）を変えたら、注意を付け直す
+addEventListener('memlimitchange', () => { renderFileWarn(); renderMemBanner(); });
 function renderMemBanner() {
   const box = $('memBanner');
   const n = lowMemoryNotice();
@@ -1088,6 +1091,7 @@ window.addEventListener('drop', (e) => {
 // 起動時の表示（文言は HTML に入っているので、JS が作る部分だけを描く）
 function initialRender() {
   applyStatic();
+  initSettings();
   renderStatus();
   if (state.file) { setupFormats(); showFrameUI(); }
   renderFileWarn();

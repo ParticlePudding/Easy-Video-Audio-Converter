@@ -37,6 +37,7 @@
     <div class="top-right">
       <a class="ghost small navlink" href="trim.html" data-icon="scissors" data-i18n="nav.toTrim">Trim</a>
       <button type="button" id="themeBtn" class="ghost small icon-only theme-btn" data-icon="moon" aria-pressed="false" data-i18n-title="theme.toggle" title="Dark mode"></button>
+      <button type="button" id="settingsBtn" class="ghost small icon-only" data-icon="settings" data-i18n-title="settings.open" title="Settings" data-i18n-aria-label="settings.open" aria-label="Settings"></button>
       <div id="engine" class="engine" data-state="loading">
         <span class="dot"></span><span id="engineText" data-i18n="engine.loading">Loading engine…</span>
         <div class="engine-bar"><div id="engineBar"></div></div>
@@ -170,7 +171,7 @@
           <label class="field" data-for="still" data-still="frames"><span data-i18n="opt.stillFrames">Interval (frames)</span>
             <input id="optStillFrames" type="number" min="1" max="100000" step="1" value="30">
           </label>
-          <p class="field wide hint" data-for="still" data-still="time frames" data-i18n="opt.still.hint">Frames are taken between the start and end positions (to the end if empty). The first image is the frame at the start position. Up to 300 images. You can save them all as a ZIP.</p>
+          <p class="field wide hint" data-for="still" data-still="time frames" data-i18n="opt.still.hint">Frames are taken between the start and end positions (to the end if empty). The first image is the frame at the start position. The maximum number depends on the memory limit (Settings) and the image size (a few hundred at Full HD on Auto). You can save them all as a ZIP.</p>
           <label class="field check" data-for="mute">
             <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">Remove audio</span>
           </label>
@@ -407,5 +408,15 @@
   </footer>
 
   <script type="module" src="../app.js"></script>
+  <dialog id="settingsDialog" class="settings-dialog" aria-labelledby="settingsTitle">
+    <form method="dialog">
+      <h2 id="settingsTitle" data-icon="settings" data-i18n="settings.title">Settings</h2>
+      <label class="field"><span data-i18n="settings.memLimit">Memory limit (approx.)</span>
+        <select id="memLimit"></select>
+      </label>
+      <p class="hint" data-i18n="settings.memHint">Used for the large-file warning and the maximum number of still images. A higher limit lets you extract more images, but the browser tab may crash if the device runs out of memory. For heavy jobs you can also use "Make an ffmpeg command" on the converter page and run ffmpeg on your computer.</p>
+      <div class="settings-actions"><button type="submit" class="ghost small" data-i18n="settings.close">Close</button></div>
+    </form>
+  </dialog>
 </body>
 </html>

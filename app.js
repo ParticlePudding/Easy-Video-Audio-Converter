@@ -5,7 +5,9 @@ import { splitArgs, checkCustomArgs, CONTROL_CHARS_G } from './custom-args.js';
 import { store, extOf, baseName, fmtSize, VIDEO_EXTS, AUDIO_EXTS } from './common.js';
 import { LOCAL_ONLY, getCoreURLs, loadFFmpeg } from './engine.js';
 import { cleanArgs, useGpu, toCommand } from './cmdgen.js';
-import { lowMemoryNotice, isTooLarge, fileSizeLimit, formatLimit, isOutOfMemory, ffmpegErrorKey } from './memory.js';
+import { initSettings } from './settings.js';
+import { lowMemoryNotice, isTooLarge, fileSizeLimit, isOutOfMemory, ffmpegErrorKey,
+  limitLabel, maxStillsFor } from './memory.js';
 
 // '@キー' は表示時に翻訳する
 const tr = (s) => (typeof s === 'string' && s.startsWith('@') ? t(s.slice(1)) : s);
@@ -142,8 +144,13 @@ const ADJUST = {
 
 // --- 分割 ---------------------------------------------------------------------
 const MAX_PARTS = 500;
-// 静止画をまとめて切り出すときの上限（PNG はフル HD で 1 枚 2〜4MB。ブラウザのメモリに収まる数）
-const MAX_STILLS = 300;
+// 静止画をまとめて切り出すときの枚数の上限は、メモリの上限（設定）と画像の大きさから決める（memory.js の maxStillsFor）。
+// PNG はフル HD で 1 枚 2〜4MB。長さや大きさが分からないときは、フル HD とみなす
+function stillsLimit(o, info) {
+  let w = info.width, h = info.height;
+  if (w && h && o.width) { h = Math.round((h * o.width) / w); w = o.width; }
+  return maxStillsFor(w, h);
+}
 // 静止画の切り出し：1 枚（開始位置）／◯秒おき／◯フレームおき
 function stillArgs(o, info) {
   if (o.stillBy === 'time' || o.stillBy === 'frames') {
@@ -163,8 +170,9 @@ function stillArgs(o, info) {
     // 上限はブラウザのメモリのため。手元の ffmpeg 用のコマンド（info.forCommand）はディスクに書くので付けない
     if (info.forCommand) return ['-vf', [sel, ...widthFilter(o)].join(','), '-fps_mode', 'vfr'];
     // 多すぎると分かっていれば実行しない。長さが分からないときだけ、念のため -frames:v で打ち切る
-    if (est != null && est > MAX_STILLS) throw new LocalizedError('err.tooManyStills', { n: est, max: MAX_STILLS });
-    return ['-vf', [sel, ...widthFilter(o)].join(','), '-fps_mode', 'vfr', '-frames:v', String(MAX_STILLS)];
+    const max = stillsLimit(o, info);
+    if (est != null && est > max) throw new LocalizedError('err.tooManyStills', { n: est, max, limit: limitLabel() });
+    return ['-vf', [sel, ...widthFilter(o)].join(','), '-fps_mode', 'vfr', '-frames:v', String(max)];
   }
   return [...vf(widthFilter(o)), '-frames:v', '1'];
 }
@@ -1576,8 +1584,26 @@ function setJob(job, state, key, vars, ratio, error) {
   if (state === 'done' || state === 'error') el.srStatus.textContent = `${job.file.name}: ${job.li.querySelector('.job-status').textContent}`;
 }
 function renderJobWarn(job) {
-  if (job.warnEl) job.warnEl.textContent = t('mem.fileWarn', { limit: formatLimit(fileSizeLimit()) });
+  if (job.warnEl) job.warnEl.textContent = t('mem.fileWarn', { limit: limitLabel() });
 }
+// メモリの上限（設定）を変えたら、大きいファイルの注意を付け直す
+function refreshJobWarnings() {
+  for (const job of jobs) {
+    const too = isTooLarge(job.file.size);
+    if (too && !job.warnEl) {
+      const warn = document.createElement('p');
+      warn.className = 'job-warn';
+      warn.dataset.icon = 'triangle-alert';
+      job.li.querySelector('.job-head').after(warn);
+      job.warnEl = warn;
+    } else if (!too && job.warnEl) {
+      job.warnEl.remove();
+      job.warnEl = null;
+    }
+    renderJobWarn(job);
+  }
+}
+addEventListener('memlimitchange', () => { refreshJobWarnings(); renderMemBanner(); });
 function renderMemBanner() {
   const box = document.getElementById('memBanner');
   const n = lowMemoryNotice();
@@ -2540,6 +2566,7 @@ if (initLanguage(store)) await new Promise(() => {});
 applyStatic();
 
 myPresets = sanitizePresets(store.get('mypresets', []));
+initSettings();
 renderMemBanner();
 renderQuick();
 renderFormats();

@@ -257,6 +257,9 @@ async def main():
     r = subprocess.run(['node', 'tests/cmdgen.test.mjs'], cwd=ROOT, capture_output=True, text=True)
     last = (r.stdout.strip().splitlines() or [''])[-1]
     ok(f'コマンドを作る部分の単体テスト（{last}）', r.returncode == 0, '\n'.join(l for l in r.stdout.splitlines() if l.startswith('FAIL')))
+    r = subprocess.run(['node', 'tests/memory.test.mjs'], cwd=ROOT, capture_output=True, text=True)
+    last = (r.stdout.strip().splitlines() or [''])[-1]
+    ok(f'メモリの上限の単体テスト（{last}）', r.returncode == 0, '\n'.join(l for l in r.stdout.splitlines() if l.startswith('FAIL')))
 
     media = make_media()
     async with async_playwright() as p:
@@ -413,8 +416,28 @@ async def main():
         out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'frames', '#optStillFrames': '15', '#optStart': '0', '#optEnd': '2', '#optWidth': ''})
         names = await page.eval_on_selector_all('.job .parts a', parts)
         ok('静止画：15 フレームおき・30fps の 2 秒 → 4 枚', len(names) == 4, (st, names))
-        out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'frames', '#optStillFrames': '1', '#optStart': '', '#optEnd': ''})
-        ok('静止画：多すぎる（12 秒 × 30fps）は始める前に止めて案内する', out is None and '多すぎ' in st, st)
+        # メモリの上限（ヘッダーの設定）
+        async def set_mem(v):
+            await page.click('#settingsBtn')
+            await page.wait_for_selector('#settingsDialog[open]')
+            await page.select_option('#memLimit', v)
+            await page.click('#settingsDialog button[type="submit"]')
+        await page.click('#settingsBtn')
+        dlg = await page.evaluate("""() => ({ open: document.getElementById('settingsDialog').open,
+          opts: [...document.querySelectorAll('#memLimit option')].map(o => o.value + '=' + o.textContent), value: document.getElementById('memLimit').value })""")
+        ok('設定：歯車で開き、自動（この端末の目安）＋ 256MB〜2GB から選べる', dlg['open'] and dlg['value'] == 'auto' and len(dlg['opts']) == 6
+           and dlg['opts'][0].startswith('auto=自動（この端末では') and dlg['opts'][1] == '256=256MB' and dlg['opts'][-1] == '2048=2GB', dlg)
+        await page.keyboard.press('Escape')
+        await set_mem('256')
+        saved = await page.evaluate("localStorage.getItem('kantan-henkan.memLimit')")
+        ok('設定：選んだ上限はブラウザに保存される', saved == '"256"' and not await page.evaluate("document.getElementById('settingsDialog').open"), saved)
+        out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'time', '#optStillEvery': '0.01', '#optStart': '', '#optEnd': '', '#optWidth': ''})
+        ok('静止画：上限 256MB で多すぎる（約 1,200 枚）は始める前に止め、上限を示す', out is None and '多すぎ' in st and '256MB' in st, st)
+        await set_mem('2048')
+        out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'frames', '#optStillFrames': '1', '#optStart': '0', '#optEnd': '11', '#optWidth': '160'})
+        names = await page.eval_on_selector_all('.job .parts a', parts)
+        ok('静止画：上限を上げ、小さい画像なら 300 枚を超えて切り出せる（11 秒 × 30fps）', len(names) > 300, (st, len(names)))
+        await set_mem('auto')
         await page.select_option('#optStillBy', 'one')
         # ffmpeg のコマンドを作る：表示したコマンドを、パソコンの ffmpeg でそのまま実行できる
         async def make_cmd(preset, fields, os_='unix', gpu='cpu'):
