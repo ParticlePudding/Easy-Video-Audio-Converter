@@ -191,9 +191,10 @@ button.primary:disabled { cursor: not-allowed; }
 
 button.ghost:hover { border-color: var(--ink); }
 
-.queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.queue { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .queue .empty { color: var(--muted); font-size: .9rem; padding: 16px 0; text-align: center; }
-.job { display: grid; gap: 6px; }
+/* 長いファイル名で横に伸びないよう、カードと中身の最小幅を 0 にする（名前は … で省略） */
+.job { display: grid; gap: 6px; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .job-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
 .job-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .job-meta { color: var(--muted); font-size: .78rem; white-space: nowrap; }

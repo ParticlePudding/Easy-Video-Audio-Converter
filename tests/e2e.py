@@ -7,7 +7,7 @@
 
 必要なもの: ffmpeg / ffprobe（テスト用の素材作りと、出力の検査に使う）
 """
-import asyncio, base64, json, os, re, subprocess, sys, tempfile
+import asyncio, base64, json, os, re, shutil, subprocess, sys, tempfile
 from playwright.async_api import async_playwright
 
 URL = os.environ.get('E2E_URL', 'http://127.0.0.1:8765/')
@@ -740,6 +740,20 @@ async def main():
         on = max(pixels(out, 0, 300, 640, 50, t=1) or b'\0') if out else 0
         off = max(pixels(out, 0, 300, 640, 50, t=1.8) or b'\xff') if out else 255
         ok('字幕（焼き込み）：表示する時間だけ、下のほうに白い文字が入る', out and on > 200 and off < 40, (st, on, off))
+
+        # 長いファイル名でもキューのカードがはみ出さない（名前は … で省略し、ページに横スクロールを出さない）
+        long_name = os.path.join(WORK, 'とても長いファイル名' * 6 + '.mp4')
+        shutil.copy(media['noaudio'], long_name)
+        await page.click('#clearBtn')
+        await page.click('[data-id="q-concat"]')   # ↑↓ ボタンが出る状態でも
+        await page.set_input_files('#fileInput', [long_name, media['noaudio']])
+        st = await page.evaluate("""() => {
+          const q = document.getElementById('queue').getBoundingClientRect();
+          const jobs = [...document.querySelectorAll('.job')].map((j) => j.getBoundingClientRect().right);
+          return [Math.max(...jobs) <= q.right + 1, document.documentElement.scrollWidth <= document.documentElement.clientWidth];
+        }""")
+        ok('長いファイル名でも、キューのカードがはみ出さない', st == [True, True], st)
+        await page.click('#clearBtn')
 
         # --- 大きい・縦・長さの合わない入力（2 回目のレビューの回帰） ------------------------
         await ctx.close()
