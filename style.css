@@ -806,6 +806,7 @@ body.trim-page .lang-suggest { max-width: 1400px; width: calc(100% - 40px); flex
 :root[data-theme="dark"] #themeBtn { --icon: url("vendor/lucide/sun.svg"); }
 [data-icon="moon"] { --icon: url("vendor/lucide/moon.svg"); }
 [data-icon="settings"] { --icon: url("vendor/lucide/settings.svg"); }
+[data-icon="audio-lines"] { --icon: url("vendor/lucide/audio-lines.svg"); }
 /* 設定（ヘッダーの歯車ボタンから開く） */
 #settingsBtn { width: 32px; min-height: 32px; }
 @media (pointer: coarse) { #settingsBtn { width: 40px; min-height: 40px; } }

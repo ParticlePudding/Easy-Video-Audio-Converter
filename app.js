@@ -87,6 +87,12 @@ const QUICK = [
     args: (o) => ['-vn', '-c:a', 'libmp3lame', '-b:a', o.abr],
   },
   {
+    // 音声を軽くする：ビットレートを下げた MP3（動画なら音声だけ）
+    id: 'q-audio-light', icon: 'audio-lines', label: '@q-audio-light.label', desc: '@q-audio-light.desc',
+    ext: 'mp3', mime: 'audio/mpeg', opts: ['trim', 'abr'], defaults: { abr: '64k' },
+    args: (o) => ['-vn', '-c:a', 'libmp3lame', '-b:a', o.abr],
+  },
+  {
     id: 'q-gif', icon: 'image-play', label: '@q-gif.label', desc: '@q-gif.desc', video: true,
     ext: 'gif', mime: 'image/gif', opts: ['trim', 'scale', 'fps'], defaults: { width: '480', fps: '12' },
     args: (o) => gifArgs(o),
@@ -1214,7 +1220,7 @@ function newId() {
 
 const MAX_PRESETS = 200;
 const MAX_IMPORT_BYTES = 1024 * 1024;
-const ABR_VALUES = ['96k', '128k', '160k', '192k', '256k', '320k'];
+const ABR_VALUES = ['32k', '48k', '64k', '96k', '128k', '160k', '192k', '256k', '320k'];
 // カスタム引数で出力できる拡張子（実行ファイルや HTML などを作らせない）
 const CUSTOM_EXTS = [
   'mp4', 'm4v', 'mov', 'mkv', 'webm', 'avi', 'ts', 'mts', 'm2ts', 'flv', 'ogv', '3gp', 'gif', 'apng',
@@ -1967,6 +1973,8 @@ async function tryFast(job, p, o) {
   const outName = outputName(job.file.name, 'mp4');
   const t0 = performance.now();
   setJob(job, 'running', 'job.preparing', {}, 0);
+  // 変換を始めた後に失敗したら、ffmpeg.wasm で最初からやり直さず、失敗として終える
+  let started = false;
   appendLog(`\n=== ${job.file.name} → ${outName}\n[WebCodecs] ${JSON.stringify({ start: o.start, end: o.end, longEdge: o.longEdge, fps: o.vfps, crf: o.crf, abr: o.abr, mute: o.mute, stripMeta: o.stripMeta })}`);
   try {
     const blob = await fastConvert(job.file, {
@@ -1974,7 +1982,7 @@ async function tryFast(job, p, o) {
       mute: o.mute, stripMeta: o.stripMeta, sampleRate: p.fast.sampleRate,
     }, {
       // 準備（ファイルの解析）中に中止が押されていたら、変換を始める前にすぐ止める
-      onConversion: (c) => { currentFast = c; if (cancelled) c.cancel().catch(() => {}); },
+      onConversion: (c) => { started = true; currentFast = c; if (cancelled) c.cancel().catch(() => {}); },
       onProgress: (r) => {
         if (!Number.isFinite(r)) return;
         const sec = (performance.now() - t0) / 1000;
@@ -1993,6 +2001,11 @@ async function tryFast(job, p, o) {
     if (e instanceof FastRangeError) {
       appendLog(`[WebCodecs] ${e.message}`);
       throw new LocalizedError('err.empty');
+    }
+    if (started && !(e instanceof FastUnavailable)) {
+      appendLog(`[WebCodecs] failed: ${e?.message || e}`);
+      if (isOutOfMemory(e?.message, e?.name)) throw new LocalizedError('err.oom');
+      throw new LocalizedError('err.fastFailed', { msg: e?.message || String(e) });
     }
     appendLog(`[WebCodecs] ${e instanceof FastUnavailable ? 'not available' : 'failed'}: ${e?.message || e} → ffmpeg.wasm`);
     return false;

@@ -269,7 +269,7 @@ async def main():
 
         # --- 画面 -------------------------------------------------------------
         n = await page.eval_on_selector_all('#quickList .card', 'x => x.length')
-        ok('よく使うカードは 16 枚', n == 16, n)
+        ok('よく使うカードは 17 枚', n == 17, n)
         # タブ：矢印キーで移動して開く、選択中だけが Tab キーで止まる、パネルと結び付いている
         await page.focus('#tab-quick')
         await page.keyboard.press('ArrowRight')
@@ -399,6 +399,14 @@ async def main():
         out, st = await convert(page, media['odd'], 'q-mp3', {'#optAbr': '128k', '#optEnd': ''})
         br = int(probe(out)['format']['bit_rate']) if out else 0
         ok('音声を取り出す：128k', out and abs(br - 128000) < 10000, br)
+        out, st = await convert(page, media['odd'], 'q-audio-light', {'#optEnd': ''})
+        info = probe(out) if out else {}
+        br = int(info.get('format', {}).get('bit_rate', 0))
+        ok('音声を軽くする：初期値は 64kbps の MP3（動画からは音声だけ）', out and out.endswith('.mp3') and abs(br - 64000) < 8000
+           and not streams(info, 'video'), (br, st))
+        out, st = await convert(page, media['odd'], 'q-audio-light', {'#optAbr': '32k', '#optEnd': ''})
+        br = int(probe(out)['format']['bit_rate']) if out else 0
+        ok('音声を軽くする：32kbps も選べる', out and abs(br - 32000) < 6000, (br, st))
         out, st = await convert(page, media['odd'], 'q-still', {'#optWidth': '320', '#optStart': '1'})
         v = streams(probe(out), 'video')[0] if out else {}
         ok('静止画を切り出す：横幅 320', out and (v.get('width'), v.get('height')) == (320, 180), (v.get('width'), v.get('height'), st))
@@ -546,6 +554,18 @@ async def main():
             ok('高速変換：音声あり＆AAC 不可の環境では ffmpeg.wasm に自動で切り替える', out and 'WebCodecs' not in st
                and 'AAC encoding is not available' in log and streams(probe(out), 'audio'), st)
             await page.set_checked('#optFast', True)
+            # 変換を始めた後に WebCodecs が失敗したら、ffmpeg.wasm で 0% からやり直さず、失敗として終える
+            fp = await page.context.new_page()
+            fp.on('dialog', lambda d: asyncio.ensure_future(on_dialog(d)))
+            await fp.add_init_script('''(() => { const enc = VideoEncoder.prototype.encode; let n = 0;
+              VideoEncoder.prototype.encode = function (...a) { if (++n === 5) throw new Error('injected encoder failure'); return enc.apply(this, a); }; })()''')
+            await fp.goto(URL + 'index.html')
+            await fp.wait_for_selector('#engine[data-state="ready"]', timeout=180000)
+            out, st = await convert(fp, media['odd'], 'q-mp4', {'#optFast': True, '#optMute': True, '#optStart': '', '#optEnd': ''})
+            log = await fp.eval_on_selector('#log', 'e => e.textContent')
+            ok('高速変換：途中で失敗したら ffmpeg.wasm でやり直さず失敗で終える', out is None and '途中で失敗' in st
+               and 'injected encoder failure' in log and '→ ffmpeg.wasm' not in log, (st, log[-300:]))
+            await fp.close()
 
         # まとまりごとに真っさらなブラウザ（localStorage・タブ・エンジン）で始める。
         # 前のまとまりの入力値や保存した設定に頼らず、同じタブでの変換の積み重ねでメモリも溜めない
