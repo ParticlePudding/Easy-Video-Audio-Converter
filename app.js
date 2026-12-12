@@ -160,6 +160,9 @@ function stillArgs(o, info) {
       sel = `select='not(mod(n\\,${n}))'`;
       if (info.duration != null && info.fps) est = Math.floor((info.duration * info.fps) / n + 1e-6) + 1;
     }
+    // 上限はブラウザのメモリのため。手元の ffmpeg 用のコマンド（info.forCommand）はディスクに書くので付けない
+    if (info.forCommand) return ['-vf', [sel, ...widthFilter(o)].join(','), '-fps_mode', 'vfr'];
+    // 多すぎると分かっていれば実行しない。長さが分からないときだけ、念のため -frames:v で打ち切る
     if (est != null && est > MAX_STILLS) throw new LocalizedError('err.tooManyStills', { n: est, max: MAX_STILLS });
     return ['-vf', [sel, ...widthFilter(o)].join(','), '-fps_mode', 'vfr', '-frames:v', String(MAX_STILLS)];
   }
@@ -2349,7 +2352,7 @@ async function makeCommandArgs() {
   const notes = [file ? ['cmd.fileFrom', { name: inName }] : ['cmd.sample', { name: inName }]];
   let ext = p.ext;
   if (p.id === 'custom') ext = cleanOption('customExt', String(o.customExt).trim()) || 'mp4';
-  const info = { extraPath: null };
+  const info = { extraPath: null, forCommand: true };   // forCommand：ブラウザのメモリのための制限を付けない
   if (p.extraFile === 'audio') {
     info.extraPath = el.audioFile.files[0]?.name || 'audio.m4a';
     notes.push(['cmd.audioFile', { name: info.extraPath }]);

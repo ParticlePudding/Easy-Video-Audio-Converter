@@ -438,6 +438,9 @@ async def main():
         rc, files, err = run_cmd(cmd)
         ok('コマンド：静止画 0.5 秒おきを、パソコンの ffmpeg で実行すると 4 枚（odd_001.png 〜）', rc == 0 and files == ['odd_001.png', 'odd_002.png', 'odd_003.png', 'odd_004.png']
            and '-protocol_whitelist' not in cmd and '-threads 1' not in cmd and ' -y ' not in cmd, (cmd, files, err))
+        cmd, notes = await make_cmd('q-still', {'#optStillBy': 'time', '#optStillEvery': '0.01', '#optWidth': ''})
+        ok('コマンド：静止画は 300 枚の上限を付けない（12 秒を 0.01 秒おき＝約 1,200 枚でも作れる）',
+           cmd.startswith('ffmpeg') and '-frames:v' not in cmd and '0.01' in cmd, (cmd, notes))
         await page.select_option('#optStillBy', 'one')
         cmd, notes = await make_cmd('q-split', {'#optSplitBy': 'time', '#optSplitTime': '4', '#optSplitExact': True})
         rc, files, err = run_cmd(cmd)
