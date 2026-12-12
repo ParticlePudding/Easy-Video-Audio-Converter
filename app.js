@@ -89,9 +89,11 @@ const QUICK = [
     args: (o) => gifArgs(o),
   },
   {
-    id: 'q-still', icon: 'image', label: '@q-still.label', desc: '@q-still.desc',
-    ext: 'png', mime: 'image/png', opts: ['trim', 'scale'], defaults: { width: '' },
-    args: (o) => [...vf(widthFilter(o)), '-frames:v', '1'],
+    id: 'q-still', icon: 'image', label: '@q-still.label', desc: '@q-still.desc', needsProbe: true,
+    ext: 'png', mime: 'image/png', opts: ['trim', 'scale', 'still'], defaults: { width: '' },
+    // 「◯秒おき」「◯フレームおき」は、範囲（開始〜終了位置）の中から何枚も切り出す
+    multi: (o) => o.stillBy === 'time' || o.stillBy === 'frames',
+    args: (o, info) => stillArgs(o, info),
   },
   {
     id: 'q-webp', icon: 'image-down', label: '@q-webp.label', desc: '@q-webp.desc',
@@ -139,6 +141,29 @@ const ADJUST = {
 
 // --- 分割 ---------------------------------------------------------------------
 const MAX_PARTS = 500;
+// 静止画をまとめて切り出すときの上限（PNG はフル HD で 1 枚 2〜4MB。ブラウザのメモリに収まる数）
+const MAX_STILLS = 300;
+// 静止画の切り出し：1 枚（開始位置）／◯秒おき／◯フレームおき
+function stillArgs(o, info) {
+  if (o.stillBy === 'time' || o.stillBy === 'frames') {
+    let sel, est = null;
+    if (o.stillBy === 'time') {
+      const every = o.stillEvery;
+      if (!(every >= 0.01)) throw new LocalizedError('err.stillEvery');
+      // 範囲の最初のフレームと、そこから ◯秒たつごとに最初に来るフレームを選ぶ（実際のフレームの時刻で数えるので、ずれが溜まらない）
+      sel = `select='isnan(prev_selected_t)+gte(t-prev_selected_t\\,${every})'`;
+      if (info.duration != null) est = Math.floor(info.duration / every + 1e-6) + 1;
+    } else {
+      const n = o.stillFrames;
+      if (!(n >= 1)) throw new LocalizedError('err.stillFrames');
+      sel = `select='not(mod(n\\,${n}))'`;
+      if (info.duration != null && info.fps) est = Math.floor((info.duration * info.fps) / n + 1e-6) + 1;
+    }
+    if (est != null && est > MAX_STILLS) throw new LocalizedError('err.tooManyStills', { n: est, max: MAX_STILLS });
+    return ['-vf', [sel, ...widthFilter(o)].join(','), '-fps_mode', 'vfr', '-frames:v', String(MAX_STILLS)];
+  }
+  return [...vf(widthFilter(o)), '-frames:v', '1'];
+}
 // 再エンコードなしで分割するとき、入力と同じ拡張子で出力できるもの
 const COPY_EXTS = ['mp4', 'm4v', 'mov', 'mkv', 'webm', 'ts', 'mts', 'm2ts', 'avi', 'flv', '3gp',
   'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'mka'];
@@ -780,6 +805,7 @@ const FIELDS = {
   start: $('optStart'), end: $('optEnd'), width: $('optWidth'), crf: $('optCrf'), fps: $('optFps'),
   abr: $('optAbr'), mute: $('optMute'), target: $('optTarget'), custom: $('optCustom'), customExt: $('optCustomExt'),
   splitBy: $('optSplitBy'), splitTime: $('optSplitTime'), splitCount: $('optSplitCount'), splitExact: $('optSplitExact'),
+  stillBy: $('optStillBy'), stillEvery: $('optStillEvery'), stillFrames: $('optStillFrames'),
   rotate: $('optRotate'), speed: $('optSpeed'), volume: $('optVolume'), stripMeta: $('optStripMeta'),
   wmKind: $('optWmKind'), wmText: $('optWmText'), wmPos: $('optWmPos'), wmSize: $('optWmSize'), wmOpacity: $('optWmOpacity'),
   wmX: $('optWmX'), wmY: $('optWmY'), wmFont: $('optWmFont'), wmColor: $('optWmColor'),
@@ -942,6 +968,7 @@ function updateSelectionUI() {
   }
   for (const f of document.querySelectorAll('.field[data-for]')) {
     f.hidden = !f.dataset.for.split(' ').some((k) => p.opts.includes(k)) || (f.dataset.split && f.dataset.split !== FIELDS.splitBy.value)
+      || (f.dataset.still && !f.dataset.still.split(' ').includes(FIELDS.stillBy.value))
       || (f.dataset.wm && !f.dataset.wm.split(' ').includes(FIELDS.wmKind.value))
       || (f.dataset.for === 'fast' && !fastOK);
   }
@@ -1147,6 +1174,7 @@ for (const node of [el.wmMark, el.cropBox]) {
 }
 
 FIELDS.splitBy.addEventListener('change', () => updateSelectionUI());
+FIELDS.stillBy.addEventListener('change', () => updateSelectionUI());
 FIELDS.wmKind.addEventListener('change', () => updateSelectionUI());
 // ウォーターマークの設定を変えたら、プレビューの透かしを作り直す（文字の入力中は少し待ってから）
 for (const k of ['wmKind', 'wmText', 'wmSize', 'wmOpacity', 'wmPos', 'wmFont', 'wmColor']) {
@@ -1192,6 +1220,9 @@ function cleanOption(k, v) {
     case 'splitBy': return v === 'time' || v === 'count' ? v : undefined;
     case 'splitTime': { const s = String(v).trim(); return TIME_RE.test(s) ? s : undefined; }
     case 'splitCount': return intIn(v, 2, 100) ? String(v) : undefined;
+    case 'stillBy': return v === 'one' || v === 'time' || v === 'frames' ? v : undefined;
+    case 'stillEvery': { const s = String(v).trim(); return TIME_RE.test(s) ? s : undefined; }
+    case 'stillFrames': return intIn(v, 1, 100000) ? String(v) : undefined;
     case 'start': case 'end': { const s = String(v).trim(); return s === '' || TIME_RE.test(s) ? s : undefined; }
     case 'width': return v === '' || intIn(v, 16, 8192) ? String(v) : undefined;
     case 'crf': return intIn(v, 18, 36) ? String(v) : undefined;
@@ -1625,6 +1656,9 @@ function readOptions() {
     splitTime: (() => { try { return parseTime(f.splitTime); } catch { return null; } })(),
     splitCount: Math.min(100, Math.max(2, Math.round(Number(f.splitCount)) || 2)),
     splitExact: f.splitExact,
+    stillBy: f.stillBy === 'time' || f.stillBy === 'frames' ? f.stillBy : 'one',
+    stillEvery: (() => { try { return parseTime(f.stillEvery); } catch { return null; } })(),
+    stillFrames: Math.min(100000, Math.max(1, Math.round(Number(f.stillFrames)) || 1)),
     rotate: own(ROTATE_FILTERS, f.rotate) ? f.rotate : 'none',
     speed: SPEED_VALUES.includes(f.speed) ? f.speed : '1',
     volume: own(VOLUME_FILTERS, f.volume) ? f.volume : 'keep',
@@ -2000,8 +2034,9 @@ async function runJob(job, p, o) {
     if (p.prepare) await p.prepare(ff, job, o, info);
     // ffmpeg で書き出す形式（JPEG のように、PNG で書き出してからブラウザで変換するものがある）
     const ffExt = typeof p.ffExt === 'function' ? p.ffExt(ext) : p.ffExt;
-    if (p.multi) {
-      outName = `${baseName(job.file.name)}_partNNN.${ext}`;
+    const multi = typeof p.multi === 'function' ? p.multi(o) : !!p.multi;
+    if (multi) {
+      outName = `${baseName(job.file.name)}_${p.id === 'q-still' ? '' : 'part'}NNN.${ext}`;
       outPath = `/out${job.id}_%03d.${ext}`;
     } else {
       outName = outputName(job.file.name, ext);
@@ -2043,9 +2078,9 @@ async function runJob(job, p, o) {
       const key = ffmpegErrorKey(runLog, { visual: p.video || IMAGE_EXTS.includes(ffExt || ext) });
       throw key ? new LocalizedError(key) : new LocalizedError('err.ffmpeg', { code });
     }
-    if (p.multi) {
+    if (multi) {
       // 再エンコードなしの分割は、指定より少ない個数になることがある（キーフレームでしか区切れない）
-      await collectParts(ff, job, ext, t0, p.id === 'q-split' && !o.splitExact ? info.parts : null);
+      await collectParts(ff, job, ext, t0, p.id === 'q-split' && !o.splitExact ? info.parts : null, p.id === 'q-still' ? 'still' : 'part');
       return;
     }
     // 開始位置が長さを超えた場合など、成功扱いでも中身が空のことがある（ログの集計は KB に丸められるので実サイズで見る）
@@ -2062,7 +2097,7 @@ async function runJob(job, p, o) {
     currentProgress = null;
     if (ffmpeg?.loaded) {
       // 失敗時も途中まで書かれた出力を消す（残すと wasm のメモリを圧迫する）
-      if (outPath && !p.multi) await ff.deleteFile(outPath).catch(() => {});
+      if (outPath && !(typeof p.multi === 'function' ? p.multi(o) : p.multi)) await ff.deleteFile(outPath).catch(() => {});
       await ff.unmount(mountDir).catch(() => {});
       await ff.deleteDir(mountDir).catch(() => {});
       for (const path of await listAllFiles(ff)) {
@@ -2187,7 +2222,8 @@ async function listAllFiles(ff, dir = '/', depth = 0, out = []) {
 }
 
 // 分割の出力（/out{id}_000.ext …）を読み出して一覧表示する
-async function collectParts(ff, job, ext, t0, requested) {
+// kind：'part'（分割。name_part001.ext）／'still'（静止画。name_001.png）
+async function collectParts(ff, job, ext, t0, requested, kind = 'part') {
   const prefix = `out${job.id}_`;
   const names = (await ff.listDir('/')).filter((e) => !e.isDir && e.name.startsWith(prefix)).map((e) => e.name).sort();
   if (!names.length) throw new LocalizedError('err.noParts');
@@ -2199,7 +2235,7 @@ async function collectParts(ff, job, ext, t0, requested) {
     await ff.deleteFile(`/${names[i]}`).catch(() => {});
     const blob = new Blob([data.buffer], { type: mime });
     outputs.push({
-      name: `${baseName(job.file.name)}_part${String(i + 1).padStart(digits, '0')}.${ext}`,
+      name: `${baseName(job.file.name)}_${kind === 'still' ? '' : 'part'}${String(i + 1).padStart(digits, '0')}.${ext}`,
       blob, crc: crc32(data), url: URL.createObjectURL(blob),
     });
   }
@@ -2209,7 +2245,9 @@ async function collectParts(ff, job, ext, t0, requested) {
     throw new LocalizedError('err.empty');
   }
   job.outputs = outputs;
+  job.zipName = `${baseName(job.file.name)}_${kind === 'still' ? 'stills' : 'parts'}.zip`;
   const sec = ((performance.now() - t0) / 1000).toFixed(1);
+  if (kind === 'still') { setJob(job, 'done', 'job.stills', { n: outputs.length, size: fmtSize(total), sec }, 1); showParts(job, total); return; }
   // 再エンコードなしの分割はキーフレームでしか区切れないため、指定より少なくなることがある
   if (requested && outputs.length < requested) setJob(job, 'done', 'job.partsFewer', { n: outputs.length, req: requested, size: fmtSize(total), sec }, 1);
   else setJob(job, 'done', 'job.parts', { n: outputs.length, size: fmtSize(total), sec }, 1);
@@ -2223,7 +2261,7 @@ function showParts(job, total) {
     const zip = makeZip(job.outputs);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(zip);
-    a.download = `${baseName(job.file.name)}_parts.zip`;
+    a.download = job.zipName || `${baseName(job.file.name)}_parts.zip`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   });

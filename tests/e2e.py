@@ -396,6 +396,23 @@ async def main():
         out, st = await convert(page, media['odd'], 'q-still', {'#optWidth': '320', '#optStart': '1'})
         v = streams(probe(out), 'video')[0] if out else {}
         ok('静止画を切り出す：横幅 320', out and (v.get('width'), v.get('height')) == (320, 180), (v.get('width'), v.get('height'), st))
+        # 静止画をまとめて切り出す（◯秒おき・◯フレームおき）。出力は一覧＋ZIP
+        parts = 'xs => xs.map(a => a.download)'
+        out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'time', '#optStillEvery': '0.5', '#optStart': '1', '#optEnd': '3', '#optWidth': '320'})
+        names = await page.eval_on_selector_all('.job .parts a', parts)
+        ok('静止画：0.5 秒おき・1〜3 秒 → 4 枚（odd_001.png 〜）', len(names) == 4 and names[0] == 'odd_001.png' and names[-1] == 'odd_004.png' and '4 枚' in st, (st, names))
+        first = await page.evaluate("async () => { const r = await fetch(document.querySelector('.job .parts a').href); const u = new Uint8Array(await r.arrayBuffer()); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); }")
+        fp = os.path.join(WORK, 'still-first.png')
+        with open(fp, 'wb') as f:
+            f.write(base64.b64decode(first))
+        v = streams(probe(fp), 'video')[0]
+        ok('静止画（まとめて）も横幅 320 の PNG', (v.get('codec_name'), v.get('width'), v.get('height')) == ('png', 320, 180), (v.get('codec_name'), v.get('width')))
+        out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'frames', '#optStillFrames': '15', '#optStart': '0', '#optEnd': '2', '#optWidth': ''})
+        names = await page.eval_on_selector_all('.job .parts a', parts)
+        ok('静止画：15 フレームおき・30fps の 2 秒 → 4 枚', len(names) == 4, (st, names))
+        out, st = await convert(page, media['odd'], 'q-still', {'#optStillBy': 'frames', '#optStillFrames': '1', '#optStart': '', '#optEnd': ''})
+        ok('静止画：多すぎる（12 秒 × 30fps）は始める前に止めて案内する', out is None and '多すぎ' in st, st)
+        await page.select_option('#optStillBy', 'one')
         lo, _ = await convert(page, media['png'], 'q-webp', {'#optImgQ': '20', '#optWidth': ''})
         hi, _ = await convert(page, media['png'], 'q-webp', {'#optImgQ': '95'})
         ok('画像を軽くする：品質 20 のほうが 95 より小さい', lo and hi and os.path.getsize(lo) < os.path.getsize(hi), (lo and os.path.getsize(lo), hi and os.path.getsize(hi)))

@@ -157,6 +157,20 @@
             <input id="optSplitExact" type="checkbox"> <span data-i18n="opt.splitExact">ぴったり分割（再エンコードするので遅い）</span>
           </label>
           <p class="field wide hint" data-for="split" data-i18n="opt.split.hint">オフのときは再エンコードせずに高速で分割します。映像はキーフレーム単位で区切られるため、境目が数秒ずれることがあります。</p>
+          <label class="field" data-for="still"><span data-i18n="opt.stillBy">切り出し方</span>
+            <select id="optStillBy">
+              <option value="one" data-i18n="still.one">1枚（開始位置）</option>
+              <option value="time" data-i18n="still.time">◯秒おき</option>
+              <option value="frames" data-i18n="still.frames">◯フレームおき</option>
+            </select>
+          </label>
+          <label class="field" data-for="still" data-still="time"><span data-i18n="opt.stillEvery">間隔（秒）</span>
+            <input id="optStillEvery" type="text" value="1" data-i18n-placeholder="opt.stillEvery.ph" inputmode="decimal" placeholder="例 1 / 0.5 / 1:00">
+          </label>
+          <label class="field" data-for="still" data-still="frames"><span data-i18n="opt.stillFrames">間隔（フレーム）</span>
+            <input id="optStillFrames" type="number" min="1" max="100000" step="1" value="30">
+          </label>
+          <p class="field wide hint" data-for="still" data-still="time frames" data-i18n="opt.still.hint">開始位置〜終了位置の間から切り出します（空なら最後まで）。最初の 1 枚は開始位置のフレームです。300 枚まで。まとめて ZIP で保存できます。</p>
           <label class="field check" data-for="mute">
             <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">音声を削除</span>
           </label>

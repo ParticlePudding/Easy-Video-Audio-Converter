@@ -157,6 +157,20 @@
             <input id="optSplitExact" type="checkbox"> <span data-i18n="opt.splitExact">Exact cuts (re-encodes, slower)</span>
           </label>
           <p class="field wide hint" data-for="split" data-i18n="opt.split.hint">When off, files are split quickly without re-encoding. Video is cut at keyframes, so boundaries may shift by a few seconds.</p>
+          <label class="field" data-for="still"><span data-i18n="opt.stillBy">How to grab</span>
+            <select id="optStillBy">
+              <option value="one" data-i18n="still.one">One frame (start position)</option>
+              <option value="time" data-i18n="still.time">Every N seconds</option>
+              <option value="frames" data-i18n="still.frames">Every N frames</option>
+            </select>
+          </label>
+          <label class="field" data-for="still" data-still="time"><span data-i18n="opt.stillEvery">Interval (seconds)</span>
+            <input id="optStillEvery" type="text" value="1" data-i18n-placeholder="opt.stillEvery.ph" inputmode="decimal" placeholder="e.g. 1 / 0.5 / 1:00">
+          </label>
+          <label class="field" data-for="still" data-still="frames"><span data-i18n="opt.stillFrames">Interval (frames)</span>
+            <input id="optStillFrames" type="number" min="1" max="100000" step="1" value="30">
+          </label>
+          <p class="field wide hint" data-for="still" data-still="time frames" data-i18n="opt.still.hint">Frames are taken between the start and end positions (to the end if empty). The first image is the frame at the start position. Up to 300 images. You can save them all as a ZIP.</p>
           <label class="field check" data-for="mute">
             <input id="optMute" type="checkbox"> <span data-i18n="opt.mute">Remove audio</span>
           </label>
